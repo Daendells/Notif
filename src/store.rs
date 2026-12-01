@@ -55,11 +55,16 @@ fn host_allowed(endpoint: &str) -> bool {
     let Some(rest) = endpoint.strip_prefix("https://") else {
         return false;
     };
-    let host = rest
-        .split(['/', ':', '?'])
-        .next()
-        .unwrap_or("")
-        .to_lowercase();
+    // Same authority a URL parser sees: it ends at `/`, `?`, `#` or `\`, and `@` means userinfo.
+    let authority = rest.split(['/', '?', '#', '\\']).next().unwrap_or("");
+    if authority.contains('@') {
+        return false;
+    }
+    let (host, port) = authority.split_once(':').unwrap_or((authority, ""));
+    if !port.bytes().all(|b| b.is_ascii_digit()) {
+        return false;
+    }
+    let host = host.to_lowercase();
     matches!(
         host.as_str(),
         "fcm.googleapis.com" | "android.googleapis.com" | "updates.push.services.mozilla.com"
@@ -276,6 +281,10 @@ mod tests {
             "https://evilnotify.windows.com/x",
             "http://fcm.googleapis.com/x",
             "https://fcm.googleapis.com@evil.com/x",
+            "https://fcm.googleapis.com:x@evil.com/p",
+            "https://evil.com#.notify.windows.com",
+            // `\\` here is one backslash after the JSON in `code()` is parsed.
+            "https://evil.com\\\\.notify.windows.com/x",
         ] {
             assert_eq!(
                 Subscription::parse(&code(url)).unwrap_err(),
