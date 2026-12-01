@@ -79,6 +79,8 @@ fn post(
     let agent = ureq::AgentBuilder::new()
         .tls_connector(Arc::new(tls))
         .timeout(Duration::from_secs(10))
+        // A push service must never send us to a host outside the allowlist.
+        .redirects(0)
         .build();
     let result = agent
         .post(&sub.endpoint)
@@ -103,8 +105,10 @@ mod tests {
     use p256::elliptic_curve::sec1::ToEncodedPoint;
     use rand_core::OsRng;
     use std::io::{BufRead, BufReader, Read, Write};
-    use std::net::TcpListener;
-    use std::time::Instant;
+    use std::net::{TcpListener, TcpStream};
+    use std::time::{Duration, Instant};
+
+    const CREATED: &str = "HTTP/1.1 201 Created\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
 
     #[test]
     fn classify_table() {
@@ -159,9 +163,32 @@ mod tests {
         assert_eq!(Outcome::Failed("a\nb".to_string()).log_word(), "failed a b");
     }
 
-    /// Reads one HTTP request (head and body), answers 201, returns both.
-    fn serve_once(listener: TcpListener) -> (String, Vec<u8>) {
-        let (stream, _) = listener.accept().unwrap();
+    /// Waits up to 5 s for one connection, so a missing request fails the test instead of hanging it.
+    fn accept_within(listener: &TcpListener) -> TcpStream {
+        listener.set_nonblocking(true).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            match listener.accept() {
+                Ok((stream, _)) => {
+                    stream.set_nonblocking(false).unwrap();
+                    stream
+                        .set_read_timeout(Some(Duration::from_secs(5)))
+                        .unwrap();
+                    return stream;
+                }
+                Err(e)
+                    if e.kind() == std::io::ErrorKind::WouldBlock && Instant::now() < deadline =>
+                {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                Err(e) => panic!("no request reached the test server within 5 s: {e}"),
+            }
+        }
+    }
+
+    /// Reads one HTTP request (head and body), sends `reply`, returns both.
+    fn serve_once(listener: TcpListener, reply: &'static str) -> (String, Vec<u8>) {
+        let stream = accept_within(&listener);
         let mut reader = BufReader::new(stream);
         let mut head = String::new();
         loop {
@@ -180,10 +207,7 @@ mod tests {
             .unwrap();
         let mut body = vec![0u8; len];
         reader.read_exact(&mut body).unwrap();
-        reader
-            .get_mut()
-            .write_all(b"HTTP/1.1 201 Created\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
-            .unwrap();
+        reader.get_mut().write_all(reply.as_bytes()).unwrap();
         (head, body)
     }
 
@@ -194,7 +218,7 @@ mod tests {
         let auth = [7u8; 16];
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
-        let server = std::thread::spawn(move || serve_once(listener));
+        let server = std::thread::spawn(move || serve_once(listener, CREATED));
 
         let key = VapidKey::generate();
         let sub = Subscription {
@@ -237,6 +261,39 @@ mod tests {
         let plain = decrypt(&body, &private, &auth).unwrap();
         let v: serde_json::Value = serde_json::from_slice(&plain).unwrap();
         assert_eq!(v["kind"], "test");
+    }
+
+    #[test]
+    fn redirect_is_not_followed() {
+        for status in [302, 307] {
+            let first = TcpListener::bind("127.0.0.1:0").unwrap();
+            let second = TcpListener::bind("127.0.0.1:0").unwrap();
+            let first_port = first.local_addr().unwrap().port();
+            let second_port = second.local_addr().unwrap().port();
+            second.set_nonblocking(true).unwrap();
+            let reply: &'static str = Box::leak(
+                format!(
+                    "HTTP/1.1 {status} Redirect\r\nLocation: http://127.0.0.1:{second_port}/x\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                )
+                .into_boxed_str(),
+            );
+            let server = std::thread::spawn(move || serve_once(first, reply));
+            let receiver = SecretKey::random(&mut OsRng);
+            let sub = Subscription {
+                endpoint: format!("http://127.0.0.1:{first_port}/push/x"),
+                p256dh: receiver
+                    .public_key()
+                    .to_encoded_point(false)
+                    .as_bytes()
+                    .to_vec(),
+                auth: vec![1u8; 16],
+            };
+            let outcome = send(&sub, &VapidKey::generate(), "{}", 1);
+            server.join().unwrap();
+            assert_eq!(outcome, Outcome::Failed(format!("status {status}")));
+            std::thread::sleep(Duration::from_secs(1));
+            assert!(second.accept().is_err(), "{status} redirect was followed");
+        }
     }
 
     #[test]

@@ -5,10 +5,11 @@ use p256::elliptic_curve::sec1::ToEncodedPoint;
 use rand_core::OsRng;
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::TcpListener;
+use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 const STOP: &str = r#"{"hook_event_name":"Stop","cwd":"/tmp/Portfolio"}"#;
 
@@ -73,10 +74,31 @@ fn code(o: &Output) -> i32 {
     o.status.code().unwrap()
 }
 
+/// Waits up to 5 s for one connection, so a missing request fails the test instead of hanging it.
+fn accept_within(listener: &TcpListener) -> TcpStream {
+    listener.set_nonblocking(true).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        match listener.accept() {
+            Ok((stream, _)) => {
+                stream.set_nonblocking(false).unwrap();
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(5)))
+                    .unwrap();
+                return stream;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock && Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(e) => panic!("no request reached the test server within 5 s: {e}"),
+        }
+    }
+}
+
 /// Accepts one request, reads it completely, answers with `status`.
 fn serve(listener: TcpListener, status: u16) -> JoinHandle<String> {
     std::thread::spawn(move || {
-        let (stream, _) = listener.accept().unwrap();
+        let stream = accept_within(&listener);
         let mut reader = BufReader::new(stream);
         let mut head = String::new();
         loop {
