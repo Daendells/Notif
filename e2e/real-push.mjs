@@ -67,8 +67,16 @@ async function attempt(executablePath) {
   } finally {
     await context?.close().catch(() => {});
     await server?.close().catch(() => {});
-    rmSync(home, { recursive: true, force: true });
-    rmSync(profile, { recursive: true, force: true });
+    for (const dir of [home, profile]) cleanUp(dir);
+  }
+}
+
+// Chrome can still hold profile files on Windows, so a failed cleanup only warns.
+function cleanUp(dir) {
+  try {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  } catch (err) {
+    console.warn(`Warning: could not remove ${dir}: ${err.message}`);
   }
 }
 

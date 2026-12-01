@@ -1,6 +1,6 @@
 # Kabar
 
-Kabar membunyikan HP Android Anda saat Claude Code berhenti: selesai bekerja, menunggu izin, atau menunggu jawaban. Notifikasinya berisi keadaan dan nama proyek, misalnya "Claude selesai" dan "Portfolio". Notifikasi dikirim langsung dari laptop, tanpa server sendiri dan tanpa layanan notifikasi pihak ketiga.
+Kabar membunyikan HP Android Anda saat Claude Code berhenti: selesai bekerja, menunggu izin, atau menunggu jawaban. Notifikasinya berisi keadaan dan nama proyek, misalnya "Claude selesai" dan "Portfolio". Notifikasi dikirim langsung dari laptop tanpa server sendiri. Pesan diantar oleh layanan push Google, yang tidak bisa membaca isinya.
 
 Kode ada di https://github.com/Daendells/kabar dan halaman HP-nya di https://daendells.github.io/kabar/. Bahasa Indonesia ada di bawah ini, [English version below](#english).
 
@@ -18,7 +18,7 @@ Google mengantarkan pesan dan tahu kapan ada pesan masuk serta ukurannya. Google
 
 ## Pemasangan
 
-Yang dibutuhkan: Windows, Rust, Chrome di HP Android, dan akun GitHub dengan repo publik (GitHub Pages gratis butuh repo publik).
+Yang dibutuhkan: Windows, Rust, Chrome di HP Android, dan akun GitHub.
 
 1. Bangun programnya:
 
@@ -26,24 +26,35 @@ Yang dibutuhkan: Windows, Rust, Chrome di HP Android, dan akun GitHub dengan rep
    cargo build --release
    ```
 
-2. Salin `target/release/kabar.exe` ke `C:\Users\<nama>\.kabar\`, lalu buat kunci laptop:
+2. Buat folder `C:\Users\<nama>\.kabar\`, salin `kabar.exe` ke sana, lalu buat kunci laptop. Di Git Bash:
 
    ```
-   C:\Users\<nama>\.kabar\kabar.exe init
+   mkdir -p ~/.kabar
+   cp target/release/kabar.exe ~/.kabar/
+   ~/.kabar/kabar.exe init
    ```
 
    Perintah ini mencetak kunci publik. Kunci rahasianya tersimpan di `.kabar\vapid.key` dan tidak boleh masuk repo.
 
-3. Tulis kunci publik itu di `docs/config.js`, lalu commit dan push ke repo Anda:
+3. Tulis kunci publik itu di `docs/config.js`:
 
    ```js
    self.KABAR_CONFIG = { vapidPublicKey: '<kunci publik dari kabar init>' };
    ```
 
-4. Di repo GitHub, buka Settings, Pages, lalu pilih "Deploy from a branch" dengan branch `main` dan folder `/docs`.
-5. Di HP, buka halaman Pages di Chrome, ketuk **Aktifkan notifikasi**, lalu pilih Izinkan. Halaman akan menampilkan kode pasangan.
-6. Ketuk **Salin kode**, lalu kirim kode itu ke Claude Code lewat aplikasi Claude. Claude menjalankan perintah di dalamnya dan HP Anda menerima notifikasi tes. Kalau notifikasi tes tidak datang, jalankan `kabar test` untuk melihat pesan galatnya.
-7. Pasang hook di `~/.claude/settings.json`. Gabungkan ke isi yang sudah ada, jangan menimpanya. Bentuk exec ini tidak memakai shell, jadi path harus ditulis lengkap:
+4. Buat repo publik di GitHub (GitHub Pages gratis butuh repo publik), lalu commit dan push kode ini ke branch `main` repo itu:
+
+   ```
+   git add docs/config.js
+   git commit -m "feat: set the VAPID public key"
+   git remote add origin https://github.com/<akun-github>/kabar.git
+   git push -u origin main
+   ```
+
+5. Di repo GitHub, buka Settings, Pages, lalu pilih "Deploy from a branch" dengan branch `main` dan folder `/docs`.
+6. Di HP, buka halaman Pages di Chrome, ketuk **Aktifkan notifikasi**, lalu pilih Izinkan. Halaman akan menampilkan kode pasangan.
+7. Ketuk **Salin kode**, lalu kirim kode itu ke Claude Code lewat aplikasi Claude. Claude menjalankan perintah di dalamnya dan HP Anda menerima notifikasi tes. Kalau notifikasi tes tidak datang, jalankan `kabar test` untuk melihat pesan kesalahannya.
+8. Pasang hook di `~/.claude/settings.json`. Gabungkan ke isi yang sudah ada, jangan menimpanya. Bentuk exec ini tidak memakai shell, jadi path harus ditulis lengkap:
 
    ```json
    {
@@ -70,7 +81,7 @@ Yang dibutuhkan: Windows, Rust, Chrome di HP Android, dan akun GitHub dengan rep
    }
    ```
 
-Setelah itu, setiap kali Claude Code berhenti, HP Anda berbunyi. Halaman Kabar di HP menampilkan riwayat notifikasi terakhir, dan bisa dipasang ke layar utama lewat tombol **Pasang di layar utama**.
+Setelah itu, HP Anda berbunyi saat Claude selesai, butuh izin, mengajukan pertanyaan, atau berhenti karena ada masalah. Halaman Kabar di HP menampilkan riwayat notifikasi terakhir, dan bisa dipasang ke layar utama lewat tombol **Pasang di layar utama**.
 
 ## Perintah
 
