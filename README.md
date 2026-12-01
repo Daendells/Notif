@@ -11,6 +11,8 @@ Claude Code --hook--> kabar.exe --Web Push terenkripsi--> Google (FCM) --> Chrom
 ```
 
 1. Claude Code menjalankan `kabar.exe` lewat hook setiap kali agent berhenti. Programnya jalan sebentar lalu keluar. Tidak ada program yang berjalan terus di laptop.
+
+   Untuk "selesai", Kabar menunggu sekitar 8 detik lalu membaca transkrip sesi. Kadang Claude langsung lanjut, misalnya karena ada pesan Anda yang mengantre atau tugas latar yang baru selesai. Dalam kasus itu notifikasinya dibatalkan, dan Anda baru diberi tahu saat Claude benar-benar berhenti. Selama tugas latar seperti build masih berjalan, Kabar menunggu sampai Claude lanjut, paling lama 10 menit. "Menunggu izin", "menunggu jawaban", dan "terhenti" dikirim langsung.
 2. `kabar.exe` mengenkripsi pesan dan mengirimnya ke alamat push milik Chrome di setiap perangkat yang dipasangkan, misalnya HP dan laptop. Cara ini disebut Web Push, standar browser untuk mengirim notifikasi tanpa server milik pengirim. Kunci pengirimnya memakai VAPID, yaitu tanda tangan yang membuktikan pesan datang dari laptop Anda.
 3. Chrome di perangkat itu bangun, lalu service worker di halaman Kabar menampilkan notifikasi dan menyimpan riwayatnya. Chrome tidak perlu terbuka terus. Di laptop, notifikasinya tampil tanpa bunyi Windows, karena `kabar.exe` sudah memutar bunyi sendiri.
 4. Bersamaan dengan itu, `kabar.exe` memutar bunyi pendek di laptop. Ada dua bunyi: dua nada naik saat Claude selesai, dan empat nada bergantian saat Claude butuh Anda (minta izin, mengajukan pertanyaan, atau terhenti). Bunyi diputar langsung lewat Windows, bukan sebagai popup notifikasi. Dengan begitu bunyinya tetap terdengar saat Windows menyembunyikan popup ketika Anda main game.
@@ -122,7 +124,7 @@ Skrip ini membuka jendela Chrome sementara, berlangganan ke layanan push Google,
 - Notifikasi di laptop hanya datang selama Chrome boleh berjalan di latar (pengaturan Chrome "Lanjutkan menjalankan aplikasi latar belakang saat Google Chrome ditutup", bawaannya menyala). Saat Anda main game, Windows menahan popup-nya di pusat notifikasi. Bunyi laptop tetap terdengar.
 - Jangan paksa berhenti (force stop) Chrome dari pengaturan Android, karena Android lalu tidak mengantarkan notifikasi sampai Chrome dibuka lagi.
 - Sebagian merek HP punya penghemat baterai yang agresif dan menunda notifikasi. Kalau notifikasi telat, longgarkan pembatasan baterai untuk Chrome.
-- Kalau Claude menyerahkan pekerjaan ke subagent di latar, Kabar menunggu sampai selesai. Build atau server yang jalan di latar tidak ditunggu, jadi satu notifikasi "selesai" bisa datang lebih awal.
+- Kalau tugas latar berjalan lebih dari 10 menit tanpa Claude lanjut (misalnya server dev), Kabar menganggap Claude sudah selesai dan memberi tahu Anda.
 - Bunyi laptop mengikuti volume Windows. Sebagian kecil game memakai perangkat audio secara eksklusif, dan selama game itu berjalan bunyi Kabar tidak terdengar.
 
 ## English

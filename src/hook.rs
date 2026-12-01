@@ -56,6 +56,15 @@ impl Payload {
 pub struct Decision {
     pub payload: Option<Payload>,
     pub summary: String,
+    /// Set for a Stop that will be sent: wait and check the transcript first (see settle.rs).
+    pub settle: Option<Settle>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Settle {
+    pub transcript: Option<String>,
+    /// A background task (a build, a server, a monitor) was still running at the Stop.
+    pub background_running: bool,
 }
 
 const FINISHED: [&str; 7] = [
@@ -79,11 +88,14 @@ fn text<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
     v.get(key).and_then(Value::as_str)
 }
 
-pub fn decide(input: &str, now_ms: u64) -> Decision {
+/// `project_dir` is `CLAUDE_PROJECT_DIR`, the folder the session started in. It names the project
+/// better than `cwd`, which follows every `cd` during the session.
+pub fn decide(input: &str, now_ms: u64, project_dir: Option<&str>) -> Decision {
     let Ok(v) = serde_json::from_str::<Value>(input) else {
         return Decision {
             payload: None,
             summary: "invalid-json".to_string(),
+            settle: None,
         };
     };
     let event = clean(text(&v, "hook_event_name").unwrap_or("unknown"));
@@ -91,6 +103,7 @@ pub fn decide(input: &str, now_ms: u64) -> Decision {
     // Stops from a subagent or teammate carry agent_id. The main session's own Stop is the one
     // that matters. agent_type is not used: a main session started with --agent has it too.
     let from_agent = text(&v, "agent_id").is_some_and(|id| !id.is_empty());
+    let mut settle = None;
 
     let (summary, outcome) = match event.as_str() {
         "Stop" => {
@@ -117,6 +130,12 @@ pub fn decide(input: &str, now_ms: u64) -> Decision {
             } else {
                 list.join(",")
             };
+            settle = Some(Settle {
+                transcript: text(&v, "transcript_path").map(str::to_string),
+                background_running: tasks
+                    .iter()
+                    .any(|t| text(t, "status").is_none_or(|s| !FINISHED.contains(&s))),
+            });
             (
                 format!("Stop bg={bg}"),
                 (!working && !from_agent).then_some((Kind::Done, None)),
@@ -155,17 +174,21 @@ pub fn decide(input: &str, now_ms: u64) -> Decision {
         _ => (event, None),
     };
 
-    let summary = if from_agent {
-        format!("{summary} agent")
-    } else {
-        summary
-    };
+    let project = project_dir
+        .filter(|d| !d.is_empty())
+        .map(project_from_cwd)
+        .unwrap_or_else(|| project_from_cwd(text(&v, "cwd").unwrap_or("")));
+    let mut summary = format!("{summary} p={}", clean(&project));
+    if from_agent {
+        summary.push_str(" agent");
+    }
 
     Decision {
+        settle: settle.filter(|_| outcome.is_some()),
         payload: outcome.map(|(kind, reason)| Payload {
             kind,
             reason,
-            project: project_from_cwd(text(&v, "cwd").unwrap_or("")),
+            project,
             at_ms: now_ms,
         }),
         summary,
@@ -186,7 +209,7 @@ mod tests {
     use super::*;
 
     fn run(input: &str) -> Decision {
-        decide(input, 1_700_000_000_000)
+        decide(input, 1_700_000_000_000, None)
     }
 
     fn sent(input: &str) -> Payload {
@@ -241,6 +264,42 @@ mod tests {
     }
 
     #[test]
+    fn project_comes_from_the_session_start_folder_when_known() {
+        let input = r#"{"hook_event_name":"Stop","cwd":"C:/Users/me/Desktop/kabar/e2e"}"#;
+        let d = decide(input, 1, Some(r"C:\Users\me\Documents\Portfolio"));
+        assert_eq!(d.payload.unwrap().project, "Portfolio");
+        assert!(d.summary.contains("p=Portfolio"), "{}", d.summary);
+        let d = decide(input, 1, Some(""));
+        assert_eq!(d.payload.unwrap().project, "e2e");
+    }
+
+    #[test]
+    fn a_stop_waits_to_settle_and_others_do_not() {
+        let d = run(r#"{"hook_event_name":"Stop","cwd":"/a/p","transcript_path":"C:/t/s.jsonl"}"#);
+        let settle = d.settle.expect("a Stop waits before notifying");
+        assert_eq!(settle.transcript.as_deref(), Some("C:/t/s.jsonl"));
+        assert!(!settle.background_running);
+        let d = run(
+            r#"{"hook_event_name":"Stop","cwd":"/a/p","background_tasks":[{"type":"shell","status":"running"}]}"#,
+        );
+        let settle = d.settle.expect("a Stop waits before notifying");
+        assert_eq!(settle.transcript, None);
+        assert!(settle.background_running);
+        let d = run(
+            r#"{"hook_event_name":"Stop","cwd":"/a/p","background_tasks":[{"type":"shell","status":"completed"}]}"#,
+        );
+        assert!(!d.settle.unwrap().background_running);
+        for other in [
+            r#"{"hook_event_name":"StopFailure","error":"rate_limit"}"#,
+            r#"{"hook_event_name":"Notification","notification_type":"permission_prompt"}"#,
+            r#"{"hook_event_name":"PreToolUse","tool_name":"AskUserQuestion"}"#,
+        ] {
+            let d = run(other);
+            assert!(d.payload.is_some() && d.settle.is_none(), "{other}");
+        }
+    }
+
+    #[test]
     fn stop_with_shell_teammate_cloud_is_done() {
         let p = sent(
             r#"{"hook_event_name":"Stop","cwd":"/a/b","background_tasks":[
@@ -271,7 +330,7 @@ mod tests {
         let d =
             run(r#"{"hook_event_name":"Stop","cwd":"/a","agent_id":"a1","agent_type":"Explore"}"#);
         assert!(d.payload.is_none());
-        assert_eq!(d.summary, "Stop bg=- agent");
+        assert_eq!(d.summary, "Stop bg=- p=a agent");
     }
 
     #[test]
@@ -280,7 +339,7 @@ mod tests {
             r#"{"hook_event_name":"StopFailure","error":"rate_limit","cwd":"/a","agent_id":"a1"}"#,
         );
         assert!(d.payload.is_none());
-        assert_eq!(d.summary, "StopFailure rate_limit agent");
+        assert_eq!(d.summary, "StopFailure rate_limit p=a agent");
     }
 
     #[test]
@@ -291,7 +350,7 @@ mod tests {
         assert_eq!(p.kind, Kind::Error);
         let d = run(r#"{"hook_event_name":"Stop","cwd":"/a","agent_type":"main","agent_id":""}"#);
         assert!(d.payload.is_some());
-        assert_eq!(d.summary, "Stop bg=-");
+        assert_eq!(d.summary, "Stop bg=- p=a");
     }
 
     #[test]
@@ -300,7 +359,7 @@ mod tests {
             r#"{"hook_event_name":"Notification","notification_type":"permission_prompt","cwd":"/x","agent_id":"a1"}"#,
         );
         assert_eq!(d.payload.unwrap().reason.as_deref(), Some("permission"));
-        assert_eq!(d.summary, "Notification permission_prompt agent");
+        assert_eq!(d.summary, "Notification permission_prompt p=x agent");
         let d = run(
             r#"{"hook_event_name":"PreToolUse","tool_name":"AskUserQuestion","cwd":"/x","agent_id":"a1"}"#,
         );
@@ -436,6 +495,6 @@ mod tests {
         assert!(d.summary.contains("subagent:running"));
         assert!(!d.summary.contains("RAHASIA"));
         let d = run(r#"{"hook_event_name":"Stop","cwd":"/a"}"#);
-        assert_eq!(d.summary, "Stop bg=-");
+        assert_eq!(d.summary, "Stop bg=- p=a");
     }
 }

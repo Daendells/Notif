@@ -1,5 +1,6 @@
 mod hook;
 mod send;
+mod settle;
 mod sound;
 mod store;
 mod webpush;
@@ -184,16 +185,54 @@ fn sound_command(home: &Path, arg: Option<&str>) -> Result<(), String> {
     Ok(())
 }
 
+/// A Stop waits before it is told: `SETTLE` seconds, then a look at the transcript. If Claude went
+/// on with a queued message, this Stop was not the end and the later Stop will notify. While a
+/// background task runs, it keeps looking every `POLL` seconds until Claude goes on, or until `CAP`
+/// for a task that never ends (a dev server). `KABAR_SETTLE_SECS` replaces all three (tests use 0).
+fn resumed(settle: &hook::Settle, stop_ms: u64) -> bool {
+    use std::time::{Duration, Instant};
+    const SETTLE: u64 = 8;
+    const POLL: u64 = 5;
+    const CAP: u64 = 600;
+    let custom = std::env::var("KABAR_SETTLE_SECS")
+        .ok()
+        .and_then(|s| s.parse::<u64>().ok());
+    let (first, poll, cap) = custom.map_or((SETTLE, POLL, CAP), |s| (s, s, s));
+    let started = Instant::now();
+    std::thread::sleep(Duration::from_secs(first));
+    loop {
+        let seen = settle
+            .transcript
+            .as_deref()
+            .and_then(|p| settle::read_tail(Path::new(p)))
+            .and_then(|tail| settle::resumed_after(&tail, stop_ms));
+        if seen == Some(true) {
+            return true;
+        }
+        if !settle.background_running || started.elapsed() >= Duration::from_secs(cap) {
+            return false;
+        }
+        std::thread::sleep(Duration::from_secs(poll.max(1)));
+    }
+}
+
 /// Never writes to stdout and never fails: Claude Code forwards async hook stdout to Claude.
 fn hook(home: &Path) {
     let _ = std::panic::catch_unwind(|| {
         let input = std::io::read_to_string(std::io::stdin()).unwrap_or_default();
         let now = now_ms();
-        let decision = hook::decide(&input, now);
+        let project_dir = std::env::var("CLAUDE_PROJECT_DIR").ok();
+        let decision = hook::decide(&input, now, project_dir.as_deref());
         let Some(payload) = decision.payload else {
             store::append_log(home, &format!("{} skip", decision.summary));
             return;
         };
+        if let Some(settle) = &decision.settle
+            && resumed(settle, now)
+        {
+            store::append_log(home, &format!("{} resumed", decision.summary));
+            return;
+        }
         // The chime plays while the phone message is on its way, so neither waits for the other.
         let chime = sound::is_on(home).then(|| {
             let wav = sound::for_kind(payload.kind);

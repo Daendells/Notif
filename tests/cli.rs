@@ -13,13 +13,14 @@ use std::time::{Duration, Instant};
 
 const STOP: &str = r#"{"hook_event_name":"Stop","cwd":"/tmp/Portfolio"}"#;
 
-struct Home(PathBuf);
+/// A temp data dir plus extra environment for the child process.
+struct Home(PathBuf, Vec<(String, String)>);
 
 impl Home {
     fn new(name: &str) -> Home {
         let dir = std::env::temp_dir().join(format!("kabar-cli-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
-        Home(dir)
+        Home(dir, Vec::new())
     }
 
     fn run(&self, args: &[&str], stdin: Option<&str>) -> Output {
@@ -27,6 +28,9 @@ impl Home {
             .args(args)
             .env("KABAR_HOME", &self.0)
             .env("KABAR_NO_AUDIO", "1")
+            .env("KABAR_SETTLE_SECS", "0")
+            .env_remove("CLAUDE_PROJECT_DIR")
+            .envs(self.1.iter().map(|(k, v)| (k.as_str(), v.as_str())))
             .stdin(if stdin.is_some() {
                 Stdio::piped()
             } else {
@@ -41,6 +45,11 @@ impl Home {
             let _ = child.stdin.take().unwrap().write_all(text.as_bytes());
         }
         child.wait_with_output().unwrap()
+    }
+
+    fn with_env(mut self, key: &str, value: &str) -> Home {
+        self.1.push((key.to_string(), value.to_string()));
+        self
     }
 
     fn log(&self) -> String {
@@ -326,7 +335,8 @@ fn hook_stays_quiet_when_sound_is_off() {
     assert_silent_ok(&o);
     let log = h.log();
     assert!(
-        log.trim_end().ends_with("Stop bg=- belum-dipasangkan"),
+        log.trim_end()
+            .ends_with("Stop bg=- p=Portfolio belum-dipasangkan"),
         "{log}"
     );
 }
@@ -412,4 +422,118 @@ fn hook_skips_while_subagent_runs() {
     assert_silent_ok(&o);
     assert!(h.log().trim_end().ends_with("skip"), "{}", h.log());
     assert!(listener.accept().is_err(), "no request should arrive");
+}
+
+/// Writes a transcript like Claude Code's: the turn's last reply, the stop summary written at
+/// `stop`, then `after` (extra lines).
+fn transcript(h: &Home, after: &[&str]) -> String {
+    let stamp = |ms: u128| {
+        // UTC in the shape Claude Code writes, e.g. 2026-12-01T19:20:14.352Z.
+        let secs = (ms / 1000) as i64;
+        let (days, rem) = (secs.div_euclid(86_400), secs.rem_euclid(86_400));
+        let (y, m, d) = civil(days);
+        format!(
+            "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}.{:03}Z",
+            rem / 3600,
+            rem % 3600 / 60,
+            rem % 60,
+            ms % 1000
+        )
+    };
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis();
+    let mut lines = vec![
+        format!(
+            r#"{{"timestamp":"{}","type":"assistant"}}"#,
+            stamp(now - 50)
+        ),
+        format!(
+            r#"{{"timestamp":"{}","type":"system","subtype":"stop_hook_summary"}}"#,
+            stamp(now)
+        ),
+    ];
+    lines.extend(after.iter().map(|l| l.replace("{NOW}", &stamp(now + 30))));
+    fs::create_dir_all(&h.0).unwrap();
+    let path = h.0.join("session.jsonl");
+    fs::write(&path, lines.join("\n") + "\n").unwrap();
+    path.to_string_lossy().replace('\\', "/")
+}
+
+/// Civil date from days since 1970-01-01 (Howard Hinnant).
+fn civil(days: i64) -> (i64, i64, i64) {
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    (yoe + era * 400 + i64::from(m <= 2), m, d)
+}
+
+#[test]
+fn a_stop_followed_by_a_new_turn_is_not_sent() {
+    // 1 Dec: a queued task notice started a new turn right after the Stop, and the phone got
+    // "Claude selesai" while Claude went on working.
+    let h = Home::new("stop-resumed");
+    h.run(&["init"], None);
+    let (listener, endpoint) = local_endpoint();
+    h.pair_with(&endpoint);
+    listener.set_nonblocking(true).unwrap();
+    let path = transcript(
+        &h,
+        &[
+            r#"{"timestamp":"{NOW}","type":"queue-operation"}"#,
+            r#"{"timestamp":"{NOW}","type":"user"}"#,
+        ],
+    );
+    let input = format!(
+        r#"{{"hook_event_name":"Stop","cwd":"/tmp/Portfolio","transcript_path":"{path}"}}"#
+    );
+    let o = h.run(&["hook"], Some(&input));
+    assert_silent_ok(&o);
+    assert!(
+        h.log()
+            .trim_end()
+            .ends_with("Stop bg=- p=Portfolio resumed"),
+        "{}",
+        h.log()
+    );
+    assert!(listener.accept().is_err(), "no notification should be sent");
+}
+
+#[test]
+fn a_stop_with_a_quiet_transcript_is_sent() {
+    let h = Home::new("stop-quiet");
+    h.run(&["init"], None);
+    let (listener, endpoint) = local_endpoint();
+    h.pair_with(&endpoint);
+    let server = serve(listener, 201);
+    let path = transcript(&h, &[r#"{"type":"last-prompt"}"#]);
+    let input = format!(
+        r#"{{"hook_event_name":"Stop","cwd":"/tmp/Portfolio","transcript_path":"{path}"}}"#
+    );
+    let o = h.run(&["hook"], Some(&input));
+    server.join().unwrap();
+    assert_silent_ok(&o);
+    assert!(
+        h.log().trim_end().ends_with("sound sent 201"),
+        "{}",
+        h.log()
+    );
+}
+
+#[test]
+fn the_project_name_comes_from_the_session_start_folder() {
+    let h =
+        Home::new("project-dir").with_env("CLAUDE_PROJECT_DIR", r"C:\Users\me\Documents\Portfolio");
+    let o = h.run(
+        &["hook"],
+        Some(r#"{"hook_event_name":"Stop","cwd":"C:/Users/me/Desktop/kabar/e2e"}"#),
+    );
+    assert_silent_ok(&o);
+    assert!(h.log().contains("Stop bg=- p=Portfolio"), "{}", h.log());
 }
