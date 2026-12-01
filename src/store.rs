@@ -13,6 +13,25 @@ pub const LOG_CAP: u64 = 65536;
 const KEY_FILE: &str = "vapid.key";
 const SUB_FILE: &str = "subscription.json";
 const LOG_FILE: &str = "kabar.log";
+const OFF_FLAG: &str = "off";
+
+/// `kabar off` leaves this flag: the hook then sends nothing and plays nothing until `kabar on`.
+pub fn is_off(home: &Path) -> bool {
+    home.join(OFF_FLAG).exists()
+}
+
+pub fn set_off(home: &Path, off: bool) -> Result<(), String> {
+    let flag = home.join(OFF_FLAG);
+    let result = if off {
+        fs::create_dir_all(home).and_then(|()| fs::write(&flag, b""))
+    } else {
+        match fs::remove_file(&flag) {
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
+            other => other,
+        }
+    };
+    result.map_err(|e| format!("Gagal mengubah sakelar Kabar di {}: {e}", home.display()))
+}
 
 const ERR_NO_JSON: &str = "Kode tidak berisi JSON langganan dari HP.";
 const ERR_BROKEN: &str = "Kode rusak. Salin ulang kode dari halaman Kabar di HP.";

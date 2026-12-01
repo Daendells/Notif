@@ -21,6 +21,7 @@ Pemakaian:
   kabar test           Mengirim notifikasi tes ke HP.
   kabar sound on|off   Menyalakan atau mematikan bunyi di laptop.
   kabar sound test     Memutar kedua bunyi: selesai, lalu butuh Anda.
+  kabar off|on         Mematikan atau menyalakan semua kabar: HP, laptop, dan bunyi.
   kabar hook           Dipakai hook Claude Code. Membaca JSON dari stdin.
 ";
 
@@ -39,6 +40,10 @@ fn main() -> ExitCode {
         Some("pair") => pair(&home, &args[1..].join(" ")),
         Some("test") => test(&home),
         Some("sound") => sound_command(&home, args.get(1).map(String::as_str)),
+        Some("off") => store::set_off(&home, true).map(|()| {
+            println!("Kabar dimatikan. HP dan laptop tidak menerima apa pun sampai Anda menjalankan kabar on.");
+        }),
+        Some("on") => store::set_off(&home, false).map(|()| println!("Kabar menyala lagi.")),
         Some("hook") => {
             hook(&home);
             Ok(())
@@ -227,6 +232,10 @@ fn hook(home: &Path) {
             store::append_log(home, &format!("{} skip", decision.summary));
             return;
         };
+        if store::is_off(home) {
+            store::append_log(home, &format!("{} off", decision.summary));
+            return;
+        }
         if let Some(settle) = &decision.settle
             && resumed(settle, now)
         {

@@ -97,9 +97,10 @@ Setelah itu, HP Anda berbunyi saat Claude selesai, butuh izin, mengajukan pertan
 | `kabar test` | Mengirim notifikasi tes ke HP. |
 | `kabar sound on` / `kabar sound off` | Menyalakan atau mematikan bunyi di laptop. Bawaannya menyala. |
 | `kabar sound test` | Memutar kedua bunyi: selesai, lalu butuh Anda. |
+| `kabar off` / `kabar on` | Mematikan atau menyalakan semua kabar sekaligus: notifikasi HP, notifikasi laptop, dan bunyi laptop. Perangkat tetap terpasang. |
 | `kabar hook` | Dipakai hook Claude Code. Membaca JSON dari stdin, tidak pernah menulis ke stdout, dan selalu keluar dengan kode 0. |
 
-Data ada di `%USERPROFILE%\.kabar` (atau di folder `KABAR_HOME` kalau variabel itu diatur): `vapid.key`, `subscription.json` (daftar perangkat yang dipasangkan), `kabar.log`, dan `sound-off` kalau bunyi dimatikan. Satu baris di `kabar.log` mencatat satu kejadian dan hasil pengiriman ke tiap perangkat. Perangkat yang dijawab "tidak berlaku" oleh layanan push dihapus otomatis dari daftar.
+Data ada di `%USERPROFILE%\.kabar` (atau di folder `KABAR_HOME` kalau variabel itu diatur): `vapid.key`, `subscription.json` (daftar perangkat yang dipasangkan), `kabar.log`, `sound-off` kalau bunyi dimatikan, dan `off` kalau Kabar dimatikan. Satu baris di `kabar.log` mencatat satu kejadian dan hasil pengiriman ke tiap perangkat. Perangkat yang dijawab "tidak berlaku" oleh layanan push dihapus otomatis dari daftar.
 
 ## Pengembangan
 

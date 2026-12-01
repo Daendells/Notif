@@ -180,6 +180,7 @@ fn help_prints_usage() {
         assert!(out.contains("kabar pair [kode]"));
         assert!(out.contains("kabar sound on|off"));
         assert!(out.contains("kabar sound test"));
+        assert!(out.contains("kabar off|on"));
     }
 }
 
@@ -361,6 +362,44 @@ fn sound_on_off_and_test() {
     let o = h.run(&["sound", "keras"], None);
     assert_eq!(code(&o), 1);
     assert!(text(&o.stderr).contains("Pemakaian:"));
+}
+
+#[test]
+fn off_silences_everything_until_on() {
+    let h = Home::new("off-on");
+    h.run(&["init"], None);
+    let (listener, endpoint) = local_endpoint();
+    h.pair_with(&endpoint);
+
+    let o = h.run(&["off"], None);
+    assert_eq!(code(&o), 0);
+    assert!(
+        text(&o.stdout).contains("Kabar dimatikan."),
+        "{}",
+        text(&o.stdout)
+    );
+    listener.set_nonblocking(true).unwrap();
+    let o = h.run(&["hook"], Some(STOP));
+    assert_silent_ok(&o);
+    assert!(
+        h.log().trim_end().ends_with("Stop bg=- p=Portfolio off"),
+        "{}",
+        h.log()
+    );
+    assert!(listener.accept().is_err(), "nothing is sent while off");
+    listener.set_nonblocking(false).unwrap();
+
+    let o = h.run(&["on"], None);
+    assert!(
+        text(&o.stdout).contains("Kabar menyala lagi."),
+        "{}",
+        text(&o.stdout)
+    );
+    let server = serve(listener, 201);
+    let o = h.run(&["hook"], Some(STOP));
+    server.join().unwrap();
+    assert_silent_ok(&o);
+    assert!(h.log().trim_end().ends_with("sent 201"), "{}", h.log());
 }
 
 #[test]
