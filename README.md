@@ -14,7 +14,7 @@ Claude Code --hook--> kabar.exe --Web Push terenkripsi--> Google (FCM) --> Chrom
 2. `kabar.exe` mengenkripsi pesan dan mengirimnya ke alamat push milik Chrome di HP Anda. Cara ini disebut Web Push, standar browser untuk mengirim notifikasi tanpa server milik pengirim. Kunci pengirimnya memakai VAPID, yaitu tanda tangan yang membuktikan pesan datang dari laptop Anda.
 3. Android membangunkan Chrome, dan service worker di halaman Kabar menampilkan notifikasi serta menyimpan riwayatnya. Chrome tidak perlu terbuka terus.
 
-Google mengantarkan pesan dan tahu kapan ada pesan masuk serta ukurannya. Google tidak bisa membaca isinya, karena pesan terenkripsi dari laptop sampai ke HP. Tidak ada server milik Kabar dan tidak ada pihak ketiga lain. GitHub Pages hanya menyajikan halaman, dan halaman itu tidak memuat font, CDN, atau analitik.
+Google mengantarkan pesan dan tahu kapan ada pesan masuk serta ukurannya. Google tidak bisa membaca isinya, karena pesan terenkripsi dari laptop sampai ke HP. Kabar tidak punya server sendiri. Selain Google dan GitHub Pages, tidak ada pihak lain yang terlibat. GitHub Pages hanya menyajikan halaman, dan halaman itu tidak memuat font, CDN, atau analitik.
 
 ## Pemasangan
 
@@ -42,7 +42,7 @@ Yang dibutuhkan: Windows, Rust, Chrome di HP Android, dan akun GitHub.
    self.KABAR_CONFIG = { vapidPublicKey: '<kunci publik dari kabar init>' };
    ```
 
-4. Buat repo publik di GitHub (GitHub Pages gratis butuh repo publik), lalu commit dan push kode ini ke branch `main` repo itu:
+4. Buat repo publik di GitHub (GitHub Pages gratis butuh repo publik), lalu commit kunci di `docs/config.js` dan push kode ini ke branch `main` repo itu. Kalau Anda mendapatkan kode ini dengan `git clone`, repo sudah punya `origin`, jadi lewati `git remote add`.
 
    ```
    git add docs/config.js
@@ -123,7 +123,7 @@ Skrip ini membuka jendela Chrome sementara, berlangganan ke layanan push Google,
 
 Kabar rings your Android phone when Claude Code stops: it finished, it needs a permission, or it has a question. The notification shows the state and the project name.
 
-It works through Web Push. A hook runs `kabar.exe` on the laptop, which encrypts a small message and sends it to the push address of Chrome on your phone. Google's push service (FCM) delivers it and sees when a message arrives and how big it is, but cannot read it because the content is encrypted end to end. There is no server of our own and no other third party. A static page on GitHub Pages installs the service worker and shows the history.
+It works through Web Push. A hook runs `kabar.exe` on the laptop, which encrypts a small message and sends it to the push address of Chrome on your phone. Google's push service (FCM) delivers it and sees when a message arrives and how big it is, but cannot read it because the content is encrypted end to end. There is no server of our own, and apart from Google and GitHub Pages no other party is involved. A static page on GitHub Pages installs the service worker and shows the history.
 
 Setup: `cargo build --release`, copy `kabar.exe` to `~/.kabar`, run `kabar init`, put the public key in `docs/config.js`, serve `docs/` from GitHub Pages, open the page on the phone and tap "Aktifkan notifikasi", send the pairing code to Claude Code (or run `kabar pair`), then add the hooks shown above to `~/.claude/settings.json`. The Indonesian section has the exact steps.
 

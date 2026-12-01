@@ -1,6 +1,6 @@
 importScripts('db.js', 'copy.js');
 
-const CACHE = 'kabar-v1';
+const CACHE = 'kabar-v2';
 const SHELL = [
   './',
   'index.html',
@@ -17,7 +17,9 @@ const SHELL = [
 const KINDS = ['done', 'wait', 'error', 'test'];
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(SHELL)).then(() => self.skipWaiting()));
+  // 'reload' skips the browser's HTTP cache, so the shell is never stored from a stale copy.
+  const shell = SHELL.map((url) => new Request(url, { cache: 'reload' }));
+  event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(shell)).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (event) => {
@@ -33,7 +35,8 @@ self.addEventListener('fetch', (event) => {
   const { request } = event;
   if (request.method !== 'GET' || new URL(request.url).origin !== self.location.origin) return;
   event.respondWith(
-    fetch(request)
+    // GitHub Pages lets browsers reuse a file for 10 minutes: always revalidate, so files stay in step.
+    fetch(request, { cache: 'no-cache' })
       .then((response) => {
         if (response.ok) {
           const copy = response.clone();
