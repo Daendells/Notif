@@ -9,8 +9,8 @@ const KEY = 'BFakeKeyForTestsOnly';
 async function withPage(fn) {
   const server = await serve({ vapidKey: KEY });
   const app = await launch({ fakeSubscription: { subscribed: true } });
-  await app.page.goto(server.url);
   try {
+    await app.page.goto(server.url);
     await fn({ ...app, server });
   } finally {
     await app.close();

@@ -20,8 +20,8 @@ async function withApp({ vapidKey = KEY, missing, fake, init, colorScheme, clock
   if (init) await app.context.addInitScript(init);
   if (colorScheme) await app.page.emulateMedia({ colorScheme });
   if (clock) await app.page.clock.install({ time: clock });
-  await app.page.goto(server.url);
   try {
+    await app.page.goto(server.url);
     await fn({ ...app, server });
   } finally {
     await app.close();
@@ -79,6 +79,19 @@ test('denied permission shows the blocked state', T, async () => {
   await withApp({ fake: unsubscribed, init }, async ({ page }) => {
     await role(page, 'heading', 'Notifikasi diblokir').waitFor();
     await page.getByText('Chrome sedang memblokir notifikasi dari Kabar.').waitFor();
+  });
+});
+
+test('subscription made with an old key falls back to onboarding', T, async () => {
+  await withApp({ fake: { subscribed: true, oldKey: true } }, async ({ page }) => {
+    // The first visit has no worker registration yet, so the old subscription shows on the reload.
+    await page.evaluate(() => navigator.serviceWorker.ready);
+    await page.reload();
+    await role(page, 'heading', 'Tahu saat Claude selesai').waitFor();
+    await page.waitForFunction(() => sessionStorage.getItem('fake.unsubscribed') === '1');
+    await enable(page);
+    await page.reload();
+    await role(page, 'heading', 'Satu langkah lagi').waitFor();
   });
 });
 

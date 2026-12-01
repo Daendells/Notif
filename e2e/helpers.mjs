@@ -5,11 +5,25 @@ const CHROME = process.env.CHROME_PATH ?? 'C:/Program Files/Google/Chrome/Applic
 // Replaces the page's push subscription calls with a fake, since tests have no push service.
 // `subscribed` starts the page with a subscription, otherwise subscribe() creates one,
 // and it stays across reloads of the tab like a real subscription.
-function stubPush({ subscribed }) {
+// `oldKey` makes the starting subscription look like it was made with a different VAPID key.
+// Dropping the subscription is recorded as sessionStorage 'fake.unsubscribed'.
+function stubPush({ subscribed, oldKey }) {
   if (typeof PushManager === 'undefined') return;
-  const make = () => ({
+  const pageKey = () => {
+    const b64 = KABAR_CONFIG.vapidPublicKey.replace(/-/g, '+').replace(/_/g, '/');
+    return Uint8Array.from(atob(b64.padEnd(Math.ceil(b64.length / 4) * 4, '=')), (c) => c.charCodeAt(0)).buffer;
+  };
+  const make = (old) => ({
     endpoint: 'https://fcm.googleapis.com/fcm/send/test',
-    unsubscribe: async () => true,
+    get options() {
+      return { applicationServerKey: old ? new Uint8Array([4, 1, 2, 3]).buffer : pageKey() };
+    },
+    unsubscribe: async () => {
+      sub = null;
+      sessionStorage.removeItem('fake.subscribed');
+      sessionStorage.setItem('fake.unsubscribed', '1');
+      return true;
+    },
     toJSON() {
       return {
         endpoint: this.endpoint,
@@ -18,11 +32,15 @@ function stubPush({ subscribed }) {
       };
     },
   });
-  let sub = subscribed || sessionStorage.getItem('fake.subscribed') ? make() : null;
+  let sub = sessionStorage.getItem('fake.subscribed')
+    ? make(false)
+    : subscribed && !sessionStorage.getItem('fake.unsubscribed')
+      ? make(oldKey)
+      : null;
   PushManager.prototype.getSubscription = async () => sub;
   PushManager.prototype.subscribe = async () => {
     sessionStorage.setItem('fake.subscribed', '1');
-    return (sub = make());
+    return (sub = make(false));
   };
 }
 

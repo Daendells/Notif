@@ -89,11 +89,25 @@
     };
   }
 
+  // A subscription made with another VAPID key (after `kabar init` made a new one) can never be
+  // sent to. Without the key to compare, the subscription is kept.
+  const madeWithOtherKey = (sub) => {
+    const have = sub.options?.applicationServerKey;
+    if (!have) return false;
+    const got = new Uint8Array(have);
+    const want = keyBytes(KABAR_CONFIG.vapidPublicKey);
+    return got.length !== want.length || got.some((b, i) => b !== want[i]);
+  };
+
   // The subscription and history do not need an active worker: getRegistration() answers at once.
   async function addStored(d) {
     try {
       const reg = await navigator.serviceWorker.getRegistration();
       d.sub = (await reg?.pushManager.getSubscription()) ?? null;
+      if (d.sub && madeWithOtherKey(d.sub)) {
+        await d.sub.unsubscribe().catch(() => {});
+        d.sub = null;
+      }
     } catch {
       d.supported = false;
       return d;
@@ -102,10 +116,13 @@
     return d;
   }
 
+  let seq = 0;
   async function refresh() {
+    const mine = ++seq;
     let d = snapshot();
     // Unsupported, unconfigured and blocked are drawn at once, with no await before the draw.
     if (d.supported && d.configured && d.permission !== 'denied') d = await addStored(d);
+    if (mine !== seq) return; // a newer refresh started meanwhile and draws the newer data
     const code = d.sub && JSON.stringify(d.sub.toJSON());
     const key = JSON.stringify([d.supported, d.configured, d.permission, code, d.events.map((e) => e.id)]);
     if (key === lastKey) return;
