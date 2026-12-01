@@ -1,6 +1,6 @@
 # Kabar
 
-Kabar membunyikan HP Android Anda saat Claude Code berhenti: selesai bekerja, menunggu izin, atau menunggu jawaban. Notifikasinya berisi keadaan dan nama proyek, misalnya "Claude selesai" dan "Portfolio". Notifikasi dikirim langsung dari laptop tanpa server sendiri. Pesan diantar oleh layanan push Google, yang tidak bisa membaca isinya.
+Kabar membunyikan HP Android Anda saat Claude Code berhenti: selesai bekerja, menunggu izin, atau menunggu jawaban. Notifikasinya berisi keadaan dan nama proyek, misalnya "Claude selesai" dan "Portfolio". Notifikasi dikirim langsung dari laptop tanpa server sendiri. Pesan diantar oleh layanan push Google, yang tidak bisa membaca isinya. Laptop juga berbunyi pada saat yang sama, jadi Anda tetap tahu walaupun sedang main game.
 
 Kode ada di https://github.com/Daendells/kabar dan halaman HP-nya di https://daendells.github.io/kabar/. Bahasa Indonesia ada di bawah ini, [English version below](#english).
 
@@ -13,6 +13,7 @@ Claude Code --hook--> kabar.exe --Web Push terenkripsi--> Google (FCM) --> Chrom
 1. Claude Code menjalankan `kabar.exe` lewat hook setiap kali agent berhenti. Programnya jalan sebentar lalu keluar. Tidak ada program yang berjalan terus di laptop.
 2. `kabar.exe` mengenkripsi pesan dan mengirimnya ke alamat push milik Chrome di HP Anda. Cara ini disebut Web Push, standar browser untuk mengirim notifikasi tanpa server milik pengirim. Kunci pengirimnya memakai VAPID, yaitu tanda tangan yang membuktikan pesan datang dari laptop Anda.
 3. Android membangunkan Chrome, dan service worker di halaman Kabar menampilkan notifikasi serta menyimpan riwayatnya. Chrome tidak perlu terbuka terus.
+4. Bersamaan dengan itu, `kabar.exe` memutar bunyi pendek di laptop. Ada dua bunyi: dua nada naik saat Claude selesai, dan empat nada bergantian saat Claude butuh Anda (minta izin, mengajukan pertanyaan, atau terhenti). Bunyi diputar langsung lewat Windows, bukan sebagai popup notifikasi. Dengan begitu bunyinya tetap terdengar saat Windows menyembunyikan popup ketika Anda main game.
 
 Google mengantarkan pesan dan tahu kapan ada pesan masuk serta ukurannya. Google tidak bisa membaca isinya, karena pesan terenkripsi dari laptop sampai ke HP. Kabar tidak punya server sendiri. Selain Google dan GitHub Pages, tidak ada pihak lain yang terlibat. GitHub Pages hanya menyajikan halaman, dan halaman itu tidak memuat font, CDN, atau analitik.
 
@@ -89,10 +90,12 @@ Setelah itu, HP Anda berbunyi saat Claude selesai, butuh izin, mengajukan pertan
 |---|---|
 | `kabar init` | Membuat kunci laptop dan mencetak kunci publiknya. |
 | `kabar pair [kode]` | Memasang kode dari HP (lewat argumen atau stdin), lalu mengirim tes. |
-| `kabar test` | Mengirim notifikasi tes. |
+| `kabar test` | Mengirim notifikasi tes ke HP. |
+| `kabar sound on` / `kabar sound off` | Menyalakan atau mematikan bunyi di laptop. Bawaannya menyala. |
+| `kabar sound test` | Memutar kedua bunyi: selesai, lalu butuh Anda. |
 | `kabar hook` | Dipakai hook Claude Code. Membaca JSON dari stdin, tidak pernah menulis ke stdout, dan selalu keluar dengan kode 0. |
 
-Data ada di `%USERPROFILE%\.kabar` (atau di folder `KABAR_HOME` kalau variabel itu diatur): `vapid.key`, `subscription.json`, dan `kabar.log`. Satu baris di `kabar.log` mencatat satu kejadian dan hasil pengirimannya.
+Data ada di `%USERPROFILE%\.kabar` (atau di folder `KABAR_HOME` kalau variabel itu diatur): `vapid.key`, `subscription.json`, `kabar.log`, dan `sound-off` kalau bunyi dimatikan. Satu baris di `kabar.log` mencatat satu kejadian dan hasil pengirimannya.
 
 ## Pengembangan
 
@@ -109,7 +112,7 @@ Untuk mengecek rantai aslinya, bangun versi release lalu jalankan:
 node e2e/real-push.mjs
 ```
 
-Skrip ini membuka jendela Chrome sementara, berlangganan ke layanan push Google, lalu mengirim notifikasi tes dan notifikasi hook lewat `kabar.exe`. Hasilnya `PASS` atau `FAIL: <alasan>`. Ikon dibuat ulang dengan `python tools/make_icons.py` (butuh Pillow).
+Skrip ini membuka jendela Chrome sementara, berlangganan ke layanan push Google, lalu mengirim notifikasi tes dan notifikasi hook lewat `kabar.exe`. Hasilnya `PASS` atau `FAIL: <alasan>`. Ikon dibuat ulang dengan `python tools/make_icons.py` (butuh Pillow), dan kedua bunyi dengan `python tools/make_sounds.py`. Uji Rust mengisi `KABAR_NO_AUDIO=1`, jadi laptop tidak berbunyi saat uji berjalan.
 
 ## Batasan
 
@@ -118,10 +121,11 @@ Skrip ini membuka jendela Chrome sementara, berlangganan ke layanan push Google,
 - Jangan paksa berhenti (force stop) Chrome dari pengaturan Android, karena Android lalu tidak mengantarkan notifikasi sampai Chrome dibuka lagi.
 - Sebagian merek HP punya penghemat baterai yang agresif dan menunda notifikasi. Kalau notifikasi telat, longgarkan pembatasan baterai untuk Chrome.
 - Kalau Claude menyerahkan pekerjaan ke subagent di latar, Kabar menunggu sampai selesai. Build atau server yang jalan di latar tidak ditunggu, jadi satu notifikasi "selesai" bisa datang lebih awal.
+- Bunyi laptop mengikuti volume Windows. Sebagian kecil game memakai perangkat audio secara eksklusif, dan selama game itu berjalan bunyi Kabar tidak terdengar.
 
 ## English
 
-Kabar rings your Android phone when Claude Code stops: it finished, it needs a permission, or it has a question. The notification shows the state and the project name.
+Kabar rings your Android phone when Claude Code stops: it finished, it needs a permission, or it has a question. The notification shows the state and the project name. The laptop plays a short chime at the same time (one for "finished", another for "needs you"), played directly through Windows so it is heard even while Windows hides popups during a game. `kabar sound off` and `kabar sound on` toggle it.
 
 It works through Web Push. A hook runs `kabar.exe` on the laptop, which encrypts a small message and sends it to the push address of Chrome on your phone. Google's push service (FCM) delivers it and sees when a message arrives and how big it is, but cannot read it because the content is encrypted end to end. There is no server of our own, and apart from Google and GitHub Pages no other party is involved. A static page on GitHub Pages installs the service worker and shows the history.
 

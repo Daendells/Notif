@@ -26,6 +26,7 @@ impl Home {
         let mut child = Command::new(env!("CARGO_BIN_EXE_kabar"))
             .args(args)
             .env("KABAR_HOME", &self.0)
+            .env("KABAR_NO_AUDIO", "1")
             .stdin(if stdin.is_some() {
                 Stdio::piped()
             } else {
@@ -144,8 +145,12 @@ fn help_prints_usage() {
         let o = h.run(args, None);
         assert_eq!(code(&o), 0);
         let out = text(&o.stdout);
-        assert!(out.starts_with("Kabar mengirim notifikasi Claude Code ke HP.\n"));
+        assert!(out.starts_with(
+            "Kabar memberi tahu Anda saat Claude Code berhenti, lewat HP dan bunyi di laptop.\n"
+        ));
         assert!(out.contains("kabar pair [kode]"));
+        assert!(out.contains("kabar sound on|off"));
+        assert!(out.contains("kabar sound test"));
     }
 }
 
@@ -236,7 +241,52 @@ fn hook_without_pairing_exits_zero_silently() {
     assert_silent_ok(&o);
     let log = h.log();
     assert!(log.contains("Stop"), "{log}");
-    assert!(log.trim_end().ends_with("belum-dipasangkan"), "{log}");
+    assert!(log.trim_end().ends_with("sound belum-dipasangkan"), "{log}");
+}
+
+#[test]
+fn hook_stays_quiet_when_sound_is_off() {
+    let h = Home::new("hook-sound-off");
+    let o = h.run(&["sound", "off"], None);
+    assert_eq!(code(&o), 0);
+    assert!(text(&o.stdout).contains("Bunyi di laptop dimatikan."));
+    let o = h.run(&["hook"], Some(STOP));
+    assert_silent_ok(&o);
+    let log = h.log();
+    assert!(
+        log.trim_end().ends_with("Stop bg=- belum-dipasangkan"),
+        "{log}"
+    );
+}
+
+#[test]
+fn sound_on_off_and_test() {
+    let h = Home::new("sound-cmd");
+    assert!(text(&h.run(&["sound", "off"], None).stdout).contains("Bunyi di laptop dimatikan."));
+    assert!(h.0.join("sound-off").exists());
+    let o = h.run(&["sound", "test"], None);
+    assert_eq!(code(&o), 0);
+    assert!(
+        text(&o.stdout).contains("Bunyi otomatis sedang mati."),
+        "{}",
+        text(&o.stdout)
+    );
+    assert!(text(&h.run(&["sound", "on"], None).stdout).contains("Bunyi di laptop menyala."));
+    assert!(!h.0.join("sound-off").exists());
+    let o = h.run(&["sound", "test"], None);
+    assert_eq!(code(&o), 0);
+    assert!(!text(&o.stdout).contains("sedang mati"));
+    let o = h.run(&["sound", "keras"], None);
+    assert_eq!(code(&o), 1);
+    assert!(text(&o.stderr).contains("Pemakaian:"));
+}
+
+#[test]
+fn hook_skip_plays_no_sound() {
+    let h = Home::new("hook-skip-sound");
+    let o = h.run(&["hook"], Some(r#"{"hook_event_name":"SessionStart"}"#));
+    assert_silent_ok(&o);
+    assert!(!h.log().contains("sound"), "{}", h.log());
 }
 
 #[test]
@@ -258,7 +308,11 @@ fn hook_sends_to_local_endpoint() {
     let head = server.join().unwrap();
     assert!(head.starts_with("POST /push/x HTTP/1.1"), "{head}");
     assert_silent_ok(&o);
-    assert!(h.log().trim_end().ends_with("sent 201"), "{}", h.log());
+    assert!(
+        h.log().trim_end().ends_with("sound sent 201"),
+        "{}",
+        h.log()
+    );
 }
 
 #[test]
