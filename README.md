@@ -1,0 +1,119 @@
+# Kabar
+
+Kabar membunyikan HP Android Anda saat Claude Code berhenti: selesai bekerja, menunggu izin, atau menunggu jawaban. Notifikasinya berisi keadaan dan nama proyek, misalnya "Claude selesai" dan "Portfolio". Notifikasi dikirim langsung dari laptop, tanpa server sendiri dan tanpa layanan notifikasi pihak ketiga.
+
+Kode ada di https://github.com/Daendells/kabar dan halaman HP-nya di https://daendells.github.io/kabar/. Bahasa Indonesia ada di bawah ini, [English version below](#english).
+
+## Cara kerja
+
+```
+Claude Code --hook--> kabar.exe --Web Push terenkripsi--> Google (FCM) --> Chrome di HP
+```
+
+1. Claude Code menjalankan `kabar.exe` lewat hook setiap kali agent berhenti. Programnya jalan sebentar lalu keluar. Tidak ada program yang berjalan terus di laptop.
+2. `kabar.exe` mengenkripsi pesan dan mengirimnya ke alamat push milik Chrome di HP Anda. Cara ini disebut Web Push, standar browser untuk mengirim notifikasi tanpa server milik pengirim. Kunci pengirimnya memakai VAPID, yaitu tanda tangan yang membuktikan pesan datang dari laptop Anda.
+3. Android membangunkan Chrome, dan service worker di halaman Kabar menampilkan notifikasi serta menyimpan riwayatnya. Chrome tidak perlu terbuka terus.
+
+Google mengantarkan pesan dan tahu kapan ada pesan masuk serta ukurannya. Google tidak bisa membaca isinya, karena pesan terenkripsi dari laptop sampai ke HP. Tidak ada server milik Kabar dan tidak ada pihak ketiga lain. GitHub Pages hanya menyajikan halaman, dan halaman itu tidak memuat font, CDN, atau analitik.
+
+## Pemasangan
+
+Yang dibutuhkan: Windows, Rust, Chrome di HP Android, dan akun GitHub dengan repo publik (GitHub Pages gratis butuh repo publik).
+
+1. Bangun programnya:
+
+   ```
+   cargo build --release
+   ```
+
+2. Salin `target/release/kabar.exe` ke `C:\Users\<nama>\.kabar\`, lalu buat kunci laptop:
+
+   ```
+   C:\Users\<nama>\.kabar\kabar.exe init
+   ```
+
+   Perintah ini mencetak kunci publik. Kunci rahasianya tersimpan di `.kabar\vapid.key` dan tidak boleh masuk repo.
+
+3. Tulis kunci publik itu di `docs/config.js`, lalu commit dan push ke repo Anda:
+
+   ```js
+   self.KABAR_CONFIG = { vapidPublicKey: '<kunci publik dari kabar init>' };
+   ```
+
+4. Di repo GitHub, buka Settings, Pages, lalu pilih "Deploy from a branch" dengan branch `main` dan folder `/docs`.
+5. Di HP, buka halaman Pages di Chrome, ketuk **Aktifkan notifikasi**, lalu pilih Izinkan. Halaman akan menampilkan kode pasangan.
+6. Ketuk **Salin kode**, lalu kirim kode itu ke Claude Code lewat aplikasi Claude. Claude menjalankan perintah di dalamnya dan HP Anda menerima notifikasi tes. Kalau notifikasi tes tidak datang, jalankan `kabar test` untuk melihat pesan galatnya.
+7. Pasang hook di `~/.claude/settings.json`. Gabungkan ke isi yang sudah ada, jangan menimpanya. Bentuk exec ini tidak memakai shell, jadi path harus ditulis lengkap:
+
+   ```json
+   {
+     "hooks": {
+       "Stop": [
+         { "hooks": [{ "type": "command", "command": "C:\\Users\\<nama>\\.kabar\\kabar.exe", "args": ["hook"], "async": true }] }
+       ],
+       "StopFailure": [
+         { "hooks": [{ "type": "command", "command": "C:\\Users\\<nama>\\.kabar\\kabar.exe", "args": ["hook"], "async": true }] }
+       ],
+       "Notification": [
+         {
+           "matcher": "permission_prompt|elicitation_dialog|elicitation_url_dialog|agent_needs_input",
+           "hooks": [{ "type": "command", "command": "C:\\Users\\<nama>\\.kabar\\kabar.exe", "args": ["hook"], "async": true }]
+         }
+       ],
+       "PreToolUse": [
+         {
+           "matcher": "AskUserQuestion",
+           "hooks": [{ "type": "command", "command": "C:\\Users\\<nama>\\.kabar\\kabar.exe", "args": ["hook"], "async": true }]
+         }
+       ]
+     }
+   }
+   ```
+
+Setelah itu, setiap kali Claude Code berhenti, HP Anda berbunyi. Halaman Kabar di HP menampilkan riwayat notifikasi terakhir, dan bisa dipasang ke layar utama lewat tombol **Pasang di layar utama**.
+
+## Perintah
+
+| Perintah | Fungsi |
+|---|---|
+| `kabar init` | Membuat kunci laptop dan mencetak kunci publiknya. |
+| `kabar pair [kode]` | Memasang kode dari HP (lewat argumen atau stdin), lalu mengirim tes. |
+| `kabar test` | Mengirim notifikasi tes. |
+| `kabar hook` | Dipakai hook Claude Code. Membaca JSON dari stdin, tidak pernah menulis ke stdout, dan selalu keluar dengan kode 0. |
+
+Data ada di `%USERPROFILE%\.kabar` (atau di folder `KABAR_HOME` kalau variabel itu diatur): `vapid.key`, `subscription.json`, dan `kabar.log`. Satu baris di `kabar.log` mencatat satu kejadian dan hasil pengirimannya.
+
+## Pengembangan
+
+```
+cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
+cd e2e && npm ci && node --test
+```
+
+Uji halaman memakai Chrome yang sudah terpasang (`C:/Program Files/Google/Chrome/Application/chrome.exe`, atau isi `CHROME_PATH`). Push disimulasikan, jadi tidak ada pesan yang dikirim ke layanan push.
+
+Untuk mengecek rantai aslinya, bangun versi release lalu jalankan:
+
+```
+node e2e/real-push.mjs
+```
+
+Skrip ini membuka jendela Chrome sementara, berlangganan ke layanan push Google, lalu mengirim notifikasi tes dan notifikasi hook lewat `kabar.exe`. Hasilnya `PASS` atau `FAIL: <alasan>`. Ikon dibuat ulang dengan `python tools/make_icons.py` (butuh Pillow).
+
+## Batasan
+
+- Diuji dengan Chrome di Android. iPhone dan browser lain belum diuji.
+- Hanya satu HP yang bisa dipasangkan.
+- Jangan paksa berhenti (force stop) Chrome dari pengaturan Android, karena Android lalu tidak mengantarkan notifikasi sampai Chrome dibuka lagi.
+- Sebagian merek HP punya penghemat baterai yang agresif dan menunda notifikasi. Kalau notifikasi telat, longgarkan pembatasan baterai untuk Chrome.
+- Kalau Claude menyerahkan pekerjaan ke subagent di latar, Kabar menunggu sampai selesai. Build atau server yang jalan di latar tidak ditunggu, jadi satu notifikasi "selesai" bisa datang lebih awal.
+
+## English
+
+Kabar rings your Android phone when Claude Code stops: it finished, it needs a permission, or it has a question. The notification shows the state and the project name.
+
+It works through Web Push. A hook runs `kabar.exe` on the laptop, which encrypts a small message and sends it to the push address of Chrome on your phone. Google's push service (FCM) delivers it and sees when a message arrives and how big it is, but cannot read it because the content is encrypted end to end. There is no server of our own and no other third party. A static page on GitHub Pages installs the service worker and shows the history.
+
+Setup: `cargo build --release`, copy `kabar.exe` to `~/.kabar`, run `kabar init`, put the public key in `docs/config.js`, serve `docs/` from GitHub Pages, open the page on the phone and tap "Aktifkan notifikasi", send the pairing code to Claude Code (or run `kabar pair`), then add the hooks shown above to `~/.claude/settings.json`. The Indonesian section has the exact steps.
+
+Tested with Chrome on Android only. Do not force-stop Chrome, and some phones with aggressive battery savers delay notifications.
