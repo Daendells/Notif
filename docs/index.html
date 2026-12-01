@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#4F46E5">
+<title>Kabar</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<style>
+  body { margin: 0; font: 16px/1.5 system-ui, sans-serif; background: #F6F5FF; color: #1E1B4B; }
+  header, main { max-width: 32rem; margin: 0 auto; padding: 1rem; }
+  h1 { margin: 0; }
+  ol { list-style: none; margin: 0; padding: 0; }
+  li.event { display: flex; gap: 0.5rem; padding: 0.5rem 0; }
+</style>
+<script src="config.js"></script>
+<script src="db.js"></script>
+<script src="copy.js"></script>
+<script src="app.js" defer></script>
+</head>
+<body>
+<header><h1>Kabar</h1></header>
+<main><div id="history"></div></main>
+</body>
+</html>
