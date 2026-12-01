@@ -365,6 +365,18 @@ test('times and day headings follow the 60 second tick', T, async () => {
 
 const ANDROID_UA =
   'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
+const DESKTOP_SITE_UA =
+  'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+
+// The browser under test runs on Windows, so the operating system is faked as well.
+function onAndroid() {
+  Object.defineProperty(Navigator.prototype, 'platform', { get: () => 'Linux armv81' });
+  Object.defineProperty(Navigator.prototype, 'userAgentData', { get: () => ({ platform: 'Android', mobile: true }) });
+}
+function onAndroidDesktopSite() {
+  Object.defineProperty(Navigator.prototype, 'platform', { get: () => 'Linux armv81' });
+  Object.defineProperty(Navigator.prototype, 'userAgentData', { get: () => ({ platform: 'Linux', mobile: false }) });
+}
 
 test('the wording follows the device: laptop here, HP on a phone', T, async () => {
   await withApp({ fake: unsubscribed }, async ({ page }) => {
@@ -374,9 +386,18 @@ test('the wording follows the device: laptop here, HP on a phone', T, async () =
     await enable(page);
     await page.getByText('Claude akan menjalankan perintah di dalamnya dan mengirim notifikasi tes ke laptop ini.').waitFor();
   });
-  await withApp({ fake: unsubscribed, userAgent: ANDROID_UA }, async ({ page }) => {
+  await withApp({ fake: unsubscribed, userAgent: ANDROID_UA, init: onAndroid }, async ({ page }) => {
     await page.getByText('HP Anda akan berbunyi saat Claude selesai bekerja, menunggu izin, atau butuh jawaban Anda.').waitFor();
     await enable(page);
     await page.getByText('Claude akan menjalankan perintah di dalamnya dan mengirim notifikasi tes ke HP ini.').waitFor();
+  });
+});
+
+// Chrome's "desktop site" mode on a phone sends a desktop user agent. The phone must still count as
+// a phone, or its notifications would lose their sound (seen on 2 Dec).
+test('a phone in desktop-site mode still counts as a phone', T, async () => {
+  await withApp({ fake: unsubscribed, userAgent: DESKTOP_SITE_UA, init: onAndroidDesktopSite }, async ({ page }) => {
+    await page.getByText('HP Anda akan berbunyi saat Claude selesai bekerja, menunggu izin, atau butuh jawaban Anda.').waitFor();
+    assert.equal(await page.evaluate(() => KabarCopy.onLaptop), false);
   });
 });

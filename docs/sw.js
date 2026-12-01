@@ -1,6 +1,6 @@
 importScripts('db.js', 'copy.js');
 
-const CACHE = 'kabar-v3';
+const CACHE = 'kabar-v4';
 const SHELL = [
   './',
   'index.html',
@@ -77,7 +77,7 @@ async function onPush(push) {
     tag,
     renotify: true,
     // kabar.exe plays its own chime on the laptop, so only the phone uses the system sound.
-    silent: !KabarCopy.isMobile,
+    silent: KabarCopy.onLaptop,
     timestamp: message ? message.at : Date.now(),
     data: { url: './' },
   });

@@ -32,17 +32,19 @@
   const detail = (e) =>
     e.kind === 'error' ? `${projectName(e.project)} · ${reasonText(e.reason)}` : projectName(e.project);
 
-  // The same page runs on a phone and on a laptop. On the laptop, kabar.exe already plays its own
-  // chime, so notifications there stay silent and the wording says "laptop".
-  const isMobile = /Android|iPhone|iPad|Mobile/i.test(self.navigator.userAgent);
-  const device = isMobile ? 'HP' : 'laptop';
+  // The same page runs on a phone and on the Windows laptop where kabar.exe plays its own chime.
+  // The operating system decides, not the user agent: a phone in Chrome's "desktop site" mode
+  // reports a desktop user agent but never Windows, so it keeps its sound.
+  const nav = self.navigator;
+  const onLaptop = /^win/i.test((nav.userAgentData && nav.userAgentData.platform) || nav.platform || '');
+  const device = onLaptop ? 'laptop' : 'HP';
 
   // Strings of the status page (app.js).
   const page = {
     unsupported: 'Browser ini belum bisa menerima notifikasi Kabar. Buka halaman ini di Chrome.',
     unconfigured: 'Kabar belum disiapkan di laptop.',
     inactiveTitle: 'Tahu saat Claude selesai',
-    inactiveText: isMobile
+    inactiveText: !onLaptop
       ? 'HP Anda akan berbunyi saat Claude selesai bekerja, menunggu izin, atau butuh jawaban Anda.'
       : 'Laptop Anda akan menampilkan notifikasi saat Claude selesai bekerja, menunggu izin, atau butuh jawaban Anda.',
     enable: 'Aktifkan notifikasi',
@@ -79,14 +81,14 @@
     clearAsk: `Hapus semua riwayat di ${device} ini?`,
     confirmClear: 'Hapus',
     cancel: 'Batal',
-    install: isMobile ? 'Pasang di layar utama' : 'Pasang sebagai aplikasi',
+    install: onLaptop ? 'Pasang sebagai aplikasi' : 'Pasang di layar utama',
     changedCode: `Kode di ${device} ini berubah. Kirim kode baru ke Claude Code supaya notifikasi tetap sampai.`,
     showNewCode: 'Tampilkan kode',
   };
 
   self.KabarCopy = {
     page,
-    isMobile,
+    onLaptop,
     kindKey: key,
     projectName,
     reasonText,
