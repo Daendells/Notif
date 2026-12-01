@@ -70,7 +70,7 @@ test('question wait and test payloads', { timeout: 30000 }, async () => {
       (await getNotifications(page)).some(
         (n) =>
           n.title === 'Tes Kabar' &&
-          n.body === 'Notifikasi dari laptop sudah sampai.' &&
+          n.body === 'Notifikasi tes sampai di laptop ini.' &&
           n.tag === 'kabar:test',
       ),
     );

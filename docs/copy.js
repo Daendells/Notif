@@ -98,7 +98,7 @@
     // `payload` is a valid event, or null when the push could not be read.
     notification: (payload) =>
       payload
-        ? { title: TITLES[key(payload)], body: payload.kind === 'test' ? 'Notifikasi dari laptop sudah sampai.' : detail(payload) }
+        ? { title: TITLES[key(payload)], body: payload.kind === 'test' ? `Notifikasi tes sampai di ${device} ini.` : detail(payload) }
         : { title: 'Kabar dari Claude Code', body: 'Buka Kabar untuk melihat detailnya.' },
   };
 })();

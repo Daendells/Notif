@@ -1,6 +1,6 @@
 importScripts('db.js', 'copy.js');
 
-const CACHE = 'kabar-v4';
+const CACHE = 'kabar-v5';
 const SHELL = [
   './',
   'index.html',
