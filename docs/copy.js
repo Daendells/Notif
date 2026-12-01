@@ -32,12 +32,19 @@
   const detail = (e) =>
     e.kind === 'error' ? `${projectName(e.project)} · ${reasonText(e.reason)}` : projectName(e.project);
 
+  // The same page runs on a phone and on a laptop. On the laptop, kabar.exe already plays its own
+  // chime, so notifications there stay silent and the wording says "laptop".
+  const isMobile = /Android|iPhone|iPad|Mobile/i.test(self.navigator.userAgent);
+  const device = isMobile ? 'HP' : 'laptop';
+
   // Strings of the status page (app.js).
   const page = {
     unsupported: 'Browser ini belum bisa menerima notifikasi Kabar. Buka halaman ini di Chrome.',
     unconfigured: 'Kabar belum disiapkan di laptop.',
     inactiveTitle: 'Tahu saat Claude selesai',
-    inactiveText: 'HP Anda akan berbunyi saat Claude selesai bekerja, menunggu izin, atau butuh jawaban Anda.',
+    inactiveText: isMobile
+      ? 'HP Anda akan berbunyi saat Claude selesai bekerja, menunggu izin, atau butuh jawaban Anda.'
+      : 'Laptop Anda akan menampilkan notifikasi saat Claude selesai bekerja, menunggu izin, atau butuh jawaban Anda.',
     enable: 'Aktifkan notifikasi',
     enabling: 'Mengaktifkan…',
     enableNote: 'Chrome akan meminta izin. Pilih Izinkan.',
@@ -50,7 +57,7 @@
     steps: [
       'Salin kode pasangan di bawah.',
       'Kirim kode itu ke Claude Code lewat aplikasi Claude.',
-      'Claude akan menjalankan perintah di dalamnya dan mengirim notifikasi tes ke HP ini.',
+      `Claude akan menjalankan perintah di dalamnya dan mengirim notifikasi tes ke ${device} ini.`,
     ],
     codeLabel: 'Kode pasangan',
     pairIntro: 'Pasang kode Kabar ini dengan menjalankan perintah berikut di laptop:',
@@ -69,16 +76,17 @@
     showCode: 'Tampilkan kode pasangan',
     panelNote: 'Kirim kode ini ke Claude Code kalau notifikasi berhenti datang.',
     clear: 'Hapus riwayat',
-    clearAsk: 'Hapus semua riwayat di HP ini?',
+    clearAsk: `Hapus semua riwayat di ${device} ini?`,
     confirmClear: 'Hapus',
     cancel: 'Batal',
-    install: 'Pasang di layar utama',
-    changedCode: 'Kode di HP ini berubah. Kirim kode baru ke Claude Code supaya notifikasi tetap sampai.',
+    install: isMobile ? 'Pasang di layar utama' : 'Pasang sebagai aplikasi',
+    changedCode: `Kode di ${device} ini berubah. Kirim kode baru ke Claude Code supaya notifikasi tetap sampai.`,
     showNewCode: 'Tampilkan kode',
   };
 
   self.KabarCopy = {
     page,
+    isMobile,
     kindKey: key,
     projectName,
     reasonText,

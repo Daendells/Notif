@@ -145,29 +145,64 @@ pub fn load_key(home: &Path) -> Result<Option<VapidKey>, String> {
         .transpose()
 }
 
-pub fn save_subscription(home: &Path, sub: &Subscription) -> Result<(), String> {
-    write_file(home, SUB_FILE, &sub.to_json())
-}
-
-/// Decodes the stored file. The host list was checked when the phone was paired.
-pub fn load_subscription(home: &Path) -> Result<Option<Subscription>, String> {
+/// Every paired device. The file holds a list, or one object when written by the first,
+/// single-device version. The host list was checked when each device was paired.
+pub fn load_subscriptions(home: &Path) -> Result<Vec<Subscription>, String> {
     let Some(text) = read_optional(&home.join(SUB_FILE))? else {
-        return Ok(None);
+        return Ok(Vec::new());
     };
     let v: Value = serde_json::from_str(&text).map_err(|_| format!("{SUB_FILE} rusak"))?;
+    match v {
+        Value::Array(items) => items.iter().map(decode_stored).collect(),
+        one => Ok(vec![decode_stored(&one)?]),
+    }
+}
+
+fn decode_stored(v: &Value) -> Result<Subscription, String> {
     let field = |ptr: &str| v.pointer(ptr).and_then(Value::as_str);
     let decode = |ptr: &str| {
         field(ptr)
             .and_then(|s| b64url_decode(s).ok())
             .ok_or_else(|| format!("{SUB_FILE} rusak"))
     };
-    Ok(Some(Subscription {
+    Ok(Subscription {
         endpoint: field("/endpoint")
             .ok_or_else(|| format!("{SUB_FILE} rusak"))?
             .to_string(),
         p256dh: decode("/keys/p256dh")?,
         auth: decode("/keys/auth")?,
-    }))
+    })
+}
+
+fn save_subscriptions(home: &Path, subs: &[Subscription]) -> Result<(), String> {
+    if subs.is_empty() {
+        return match fs::remove_file(home.join(SUB_FILE)) {
+            Err(e) if e.kind() != ErrorKind::NotFound => {
+                Err(format!("tidak bisa menghapus {SUB_FILE}: {e}"))
+            }
+            _ => Ok(()),
+        };
+    }
+    let items: Vec<String> = subs.iter().map(Subscription::to_json).collect();
+    write_file(home, SUB_FILE, &format!("[{}]", items.join(",")))
+}
+
+/// Adds a device, or replaces the keys of one already paired with the same endpoint.
+/// Returns how many devices are paired afterwards.
+pub fn add_subscription(home: &Path, sub: Subscription) -> Result<usize, String> {
+    let mut subs = load_subscriptions(home)?;
+    match subs.iter_mut().find(|s| s.endpoint == sub.endpoint) {
+        Some(existing) => *existing = sub,
+        None => subs.push(sub),
+    }
+    save_subscriptions(home, &subs)?;
+    Ok(subs.len())
+}
+
+pub fn remove_endpoints(home: &Path, endpoints: &[String]) -> Result<(), String> {
+    let mut subs = load_subscriptions(home)?;
+    subs.retain(|s| !endpoints.contains(&s.endpoint));
+    save_subscriptions(home, &subs)
 }
 
 /// Best effort: a log problem must never break a hook.
@@ -370,15 +405,38 @@ mod tests {
     }
 
     #[test]
-    fn subscription_save_load_and_missing() {
+    fn subscriptions_add_replace_remove_and_legacy() {
         let t = TempDir::new("sub");
         let home = t.0.join("nested");
-        assert!(load_subscription(&home).unwrap().is_none());
-        let sub = Subscription::parse(&code(FCM)).unwrap();
-        save_subscription(&home, &sub).unwrap();
-        assert_eq!(load_subscription(&home).unwrap(), Some(sub));
+        assert!(load_subscriptions(&home).unwrap().is_empty());
+
+        // A file written by the single-device version holds one object.
+        let phone = Subscription::parse(&code(FCM)).unwrap();
+        fs::create_dir_all(&home).unwrap();
+        fs::write(home.join("subscription.json"), phone.to_json()).unwrap();
+        assert_eq!(load_subscriptions(&home).unwrap(), vec![phone.clone()]);
+
+        let mut laptop = phone.clone();
+        laptop.endpoint = "https://wns2-par02p.notify.windows.com/w/?token=abc".to_string();
+        assert_eq!(add_subscription(&home, laptop.clone()).unwrap(), 2);
+
+        // Pairing the same device again replaces its keys instead of adding a duplicate.
+        let mut phone_again = phone.clone();
+        phone_again.auth = vec![9u8; 16];
+        assert_eq!(add_subscription(&home, phone_again.clone()).unwrap(), 2);
+        assert_eq!(
+            load_subscriptions(&home).unwrap(),
+            vec![phone_again.clone(), laptop.clone()]
+        );
+
+        remove_endpoints(&home, &[phone_again.endpoint.clone()]).unwrap();
+        assert_eq!(load_subscriptions(&home).unwrap(), vec![laptop.clone()]);
+        remove_endpoints(&home, &[laptop.endpoint]).unwrap();
+        assert!(load_subscriptions(&home).unwrap().is_empty());
+        assert!(!home.join("subscription.json").exists());
+
         fs::write(home.join("subscription.json"), "rusak").unwrap();
-        assert!(load_subscription(&home).is_err());
+        assert!(load_subscriptions(&home).is_err());
     }
 
     #[test]

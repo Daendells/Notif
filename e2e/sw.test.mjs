@@ -117,3 +117,14 @@ test('history shows offline', { timeout: 30000 }, async () => {
     assert.match(await rows(page).first().innerText(), /Offline/);
   });
 });
+
+test('notifications on the laptop are silent because kabar.exe plays the chime', { timeout: 30000 }, async () => {
+  await withPage(async ({ context, page }) => {
+    await deliverPush(context, page, payload({ kind: 'done', project: 'Portfolio' }));
+    await rowCount(page, 1);
+    const silent = await page.evaluate(async () =>
+      (await (await navigator.serviceWorker.ready).getNotifications()).map((n) => n.silent),
+    );
+    assert.deepEqual(silent, [true]);
+  });
+});

@@ -47,19 +47,39 @@ impl Home {
         fs::read_to_string(self.0.join("kabar.log")).unwrap_or_default()
     }
 
-    /// Writes a subscription pointing at `endpoint` with a fresh receiver key.
+    /// Writes a subscription pointing at `endpoint` with a fresh receiver key, in the
+    /// single-object format of the first version.
     fn pair_with(&self, endpoint: &str) {
-        let receiver = SecretKey::random(&mut OsRng);
-        let public = receiver.public_key().to_encoded_point(false);
-        let b64 = |b: &[u8]| URL_SAFE_NO_PAD.encode(b);
-        let json = format!(
-            r#"{{"endpoint":"{endpoint}","keys":{{"p256dh":"{}","auth":"{}"}}}}"#,
-            b64(public.as_bytes()),
-            b64(&[3u8; 16])
-        );
-        fs::write(self.0.join("subscription.json"), json).unwrap();
+        fs::write(
+            self.0.join("subscription.json"),
+            subscription_json(endpoint),
+        )
+        .unwrap();
+    }
+
+    /// Writes several subscriptions in the list format.
+    fn pair_many(&self, endpoints: &[&str]) {
+        let items: Vec<String> = endpoints.iter().map(|e| subscription_json(e)).collect();
+        fs::write(
+            self.0.join("subscription.json"),
+            format!("[{}]", items.join(",")),
+        )
+        .unwrap();
     }
 }
+
+fn subscription_json(endpoint: &str) -> String {
+    let receiver = SecretKey::random(&mut OsRng);
+    let public = receiver.public_key().to_encoded_point(false);
+    let b64 = |b: &[u8]| URL_SAFE_NO_PAD.encode(b);
+    format!(
+        r#"{{"endpoint":"{endpoint}","keys":{{"p256dh":"{}","auth":"{}"}}}}"#,
+        b64(public.as_bytes()),
+        b64(&[3u8; 16])
+    )
+}
+
+impl Home {}
 
 impl Drop for Home {
     fn drop(&mut self) {
@@ -231,7 +251,59 @@ fn test_command_reports_gone_on_stderr() {
     let o = h.run(&["test"], None);
     server.join().unwrap();
     assert_eq!(code(&o), 1);
-    assert!(text(&o.stderr).contains("Langganan di HP sudah tidak berlaku."));
+    assert!(
+        text(&o.stderr)
+            .contains("Perangkat ini sudah tidak menerima notifikasi, jadi dihapus dari daftar."),
+        "{}",
+        text(&o.stderr)
+    );
+    assert!(!h.0.join("subscription.json").exists());
+}
+
+#[test]
+fn test_reaches_every_device_and_drops_the_gone_one() {
+    let h = Home::new("test-two");
+    h.run(&["init"], None);
+    let (first, first_endpoint) = local_endpoint();
+    let (second, second_endpoint) = local_endpoint();
+    h.pair_many(&[&first_endpoint, &second_endpoint]);
+    let ok = serve(first, 201);
+    let gone = serve(second, 410);
+    let o = h.run(&["test"], None);
+    ok.join().unwrap();
+    gone.join().unwrap();
+    assert_eq!(code(&o), 1);
+    assert!(
+        text(&o.stdout).contains("Perangkat 1: Terkirim."),
+        "{}",
+        text(&o.stdout)
+    );
+    assert!(text(&o.stderr).contains("Perangkat 2: Perangkat ini sudah tidak menerima notifikasi"));
+    let stored = fs::read_to_string(h.0.join("subscription.json")).unwrap();
+    assert!(
+        stored.contains(&first_endpoint) && !stored.contains(&second_endpoint),
+        "{stored}"
+    );
+}
+
+#[test]
+fn hook_sends_to_every_device() {
+    let h = Home::new("hook-two");
+    h.run(&["init"], None);
+    let (first, first_endpoint) = local_endpoint();
+    let (second, second_endpoint) = local_endpoint();
+    h.pair_many(&[&first_endpoint, &second_endpoint]);
+    let a = serve(first, 201);
+    let b = serve(second, 201);
+    let o = h.run(&["hook"], Some(STOP));
+    assert!(a.join().unwrap().starts_with("POST /push/x"));
+    assert!(b.join().unwrap().starts_with("POST /push/x"));
+    assert_silent_ok(&o);
+    assert!(
+        h.log().trim_end().ends_with("sound sent 201, sent 201"),
+        "{}",
+        h.log()
+    );
 }
 
 #[test]

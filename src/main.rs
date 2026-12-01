@@ -8,6 +8,8 @@ use hook::Payload;
 use std::path::Path;
 use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
+use store::Subscription;
+use webpush::VapidKey;
 
 const USAGE: &str =
     "Kabar memberi tahu Anda saat Claude Code berhenti, lewat HP dan bunyi di laptop.
@@ -74,27 +76,87 @@ fn pair(home: &Path, arg: &str) -> Result<(), String> {
     } else {
         arg.to_string()
     };
-    let sub = store::Subscription::parse(&text)?;
-    if store::load_key(home)?.is_none() {
+    let sub = Subscription::parse(&text)?;
+    let Some(key) = store::load_key(home)? else {
         return Err("Kunci laptop belum dibuat. Jalankan kabar init dulu.".to_string());
+    };
+    match store::add_subscription(home, sub.clone())? {
+        1 => println!("Kode tersimpan."),
+        count => println!("Kode tersimpan. Kabar terpasang di {count} perangkat."),
     }
-    store::save_subscription(home, &sub)?;
-    println!("Kode tersimpan.");
-    test(home)
+    // The test goes only to the device that was just paired.
+    report_test(home, &key, &[sub])
 }
 
 fn test(home: &Path) -> Result<(), String> {
-    let (Some(key), Some(sub)) = (store::load_key(home)?, store::load_subscription(home)?) else {
-        return Err(NOT_PAIRED.to_string());
-    };
+    let key = store::load_key(home)?;
+    let subs = store::load_subscriptions(home)?;
+    match key {
+        Some(key) if !subs.is_empty() => report_test(home, &key, &subs),
+        _ => Err(NOT_PAIRED.to_string()),
+    }
+}
+
+/// Sends the test message and prints one line per device: successes on stdout, failures
+/// returned for stderr.
+fn report_test(home: &Path, key: &VapidKey, subs: &[Subscription]) -> Result<(), String> {
     let now = now_ms();
-    let outcome = send::send(&sub, &key, &Payload::test(now).to_json(), now / 1000);
-    if outcome.is_ok() {
-        println!("{}", outcome.message());
+    let outcomes = send_all(home, key, subs, &Payload::test(now).to_json(), now / 1000);
+    let many = outcomes.len() > 1;
+    let line = |i: usize, o: &send::Outcome| {
+        if many {
+            format!("Perangkat {}: {}", i + 1, o.message())
+        } else {
+            o.message()
+        }
+    };
+    let mut failures = Vec::new();
+    for (i, outcome) in outcomes.iter().enumerate() {
+        if outcome.is_ok() {
+            println!("{}", line(i, outcome));
+        } else {
+            failures.push(line(i, outcome));
+        }
+    }
+    if failures.is_empty() {
         Ok(())
     } else {
-        Err(outcome.message())
+        Err(failures.join("\n"))
     }
+}
+
+/// Sends to every device at once, so a slow or dead one does not hold up the others, and
+/// forgets the devices the push service says are gone.
+fn send_all(
+    home: &Path,
+    key: &VapidKey,
+    subs: &[Subscription],
+    payload_json: &str,
+    now_secs: u64,
+) -> Vec<send::Outcome> {
+    let outcomes: Vec<send::Outcome> = std::thread::scope(|scope| {
+        let handles: Vec<_> = subs
+            .iter()
+            .map(|sub| scope.spawn(move || send::send(sub, key, payload_json, now_secs)))
+            .collect();
+        handles
+            .into_iter()
+            .map(|h| {
+                h.join()
+                    .unwrap_or_else(|_| send::Outcome::Failed("pengiriman berhenti".to_string()))
+            })
+            .collect()
+    });
+    let gone: Vec<String> = subs
+        .iter()
+        .zip(&outcomes)
+        .filter(|(_, o)| matches!(o, send::Outcome::Gone(_)))
+        .map(|(s, _)| s.endpoint.clone())
+        .collect();
+    if !gone.is_empty() {
+        let _ = store::remove_endpoints(home, &gone);
+    }
+    outcomes
 }
 
 fn sound_command(home: &Path, arg: Option<&str>) -> Result<(), String> {
@@ -137,9 +199,13 @@ fn hook(home: &Path) {
             let wav = sound::for_kind(payload.kind);
             std::thread::spawn(move || sound::play(wav))
         });
-        let word = match (store::load_key(home), store::load_subscription(home)) {
-            (Ok(Some(key)), Ok(Some(sub))) => {
-                send::send(&sub, &key, &payload.to_json(), now / 1000).log_word()
+        let word = match (store::load_key(home), store::load_subscriptions(home)) {
+            (Ok(Some(key)), Ok(subs)) if !subs.is_empty() => {
+                send_all(home, &key, &subs, &payload.to_json(), now / 1000)
+                    .iter()
+                    .map(send::Outcome::log_word)
+                    .collect::<Vec<_>>()
+                    .join(", ")
             }
             (Ok(_), Ok(_)) => "belum-dipasangkan".to_string(),
             (Err(e), _) | (_, Err(e)) => format!("failed {e}"),

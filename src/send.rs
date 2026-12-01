@@ -26,7 +26,7 @@ impl Outcome {
     pub fn message(&self) -> String {
         match self {
             Outcome::Sent(_) => "Terkirim.".to_string(),
-            Outcome::Gone(_) => "Langganan di HP sudah tidak berlaku. Buka Kabar di HP, salin kodenya, lalu jalankan kabar pair lagi.".to_string(),
+            Outcome::Gone(_) => "Perangkat ini sudah tidak menerima notifikasi, jadi dihapus dari daftar. Kalau masih dipakai, buka Kabar di perangkat itu dan pasangkan lagi.".to_string(),
             Outcome::Rejected(n) => format!("Layanan push menolak pesan (status {n}). Kunci di laptop mungkin tidak cocok dengan kode di HP. Jalankan kabar pair dengan kode terbaru."),
             Outcome::TooLarge => "Pesan terlalu besar (status 413).".to_string(),
             Outcome::TooMany => "Terlalu banyak pesan. Coba lagi beberapa menit lagi.".to_string(),
@@ -131,7 +131,7 @@ mod tests {
         assert_eq!(Outcome::Sent(201).message(), "Terkirim.");
         assert_eq!(
             Outcome::Gone(410).message(),
-            "Langganan di HP sudah tidak berlaku. Buka Kabar di HP, salin kodenya, lalu jalankan kabar pair lagi."
+            "Perangkat ini sudah tidak menerima notifikasi, jadi dihapus dari daftar. Kalau masih dipakai, buka Kabar di perangkat itu dan pasangkan lagi."
         );
         assert_eq!(
             Outcome::Rejected(403).message(),

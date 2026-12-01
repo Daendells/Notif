@@ -46,15 +46,15 @@ function stubPush({ subscribed, oldKey }) {
 
 // Starts Chrome with notifications allowed for its origin.
 // Set HEADED=1 to run with a window parked off-screen instead of headless.
-// Pass `fakeSubscription: { subscribed }` to stub the push subscription.
-export async function launch({ headless = !process.env.HEADED, fakeSubscription } = {}) {
+// Pass `fakeSubscription: { subscribed }` to stub the push subscription, `userAgent` to pose as a phone.
+export async function launch({ headless = !process.env.HEADED, fakeSubscription, userAgent } = {}) {
   const browser = await chromium.launch({
     executablePath: CHROME,
     headless,
     // Native Windows toasts hide notifications from getNotifications(), so use Chrome's own.
     args: ['--disable-features=NativeNotifications', ...(headless ? [] : ['--window-position=-2400,0'])],
   });
-  const context = await browser.newContext({ permissions: ['notifications'] });
+  const context = await browser.newContext({ permissions: ['notifications'], ...(userAgent ? { userAgent } : {}) });
   if (fakeSubscription) await context.addInitScript(stubPush, fakeSubscription);
   const page = await context.newPage();
   return { browser, context, page, close: () => browser.close() };

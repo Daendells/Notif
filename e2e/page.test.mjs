@@ -14,9 +14,9 @@ const PAIR_START = "Pasang kode Kabar ini dengan menjalankan perintah berikut di
 const ENDPOINT = 'https://fcm.googleapis.com/fcm/send/test';
 
 // Starts a server and a browser with the given options, runs fn, and always cleans both up.
-async function withApp({ vapidKey = KEY, missing, fake, init, colorScheme, clock } = {}, fn) {
+async function withApp({ vapidKey = KEY, missing, fake, init, colorScheme, clock, userAgent } = {}, fn) {
   const server = await serve({ vapidKey, missing });
-  const app = await launch({ fakeSubscription: fake });
+  const app = await launch({ fakeSubscription: fake, userAgent });
   if (init) await app.context.addInitScript(init);
   if (colorScheme) await app.page.emulateMedia({ colorScheme });
   if (clock) await app.page.clock.install({ time: clock });
@@ -222,7 +222,7 @@ test('clear history asks first', T, async () => {
     const rows = page.locator('#history li.event');
     await rows.first().waitFor();
     await role(page, 'button', 'Hapus riwayat').click();
-    await page.getByText('Hapus semua riwayat di HP ini?').waitFor();
+    await page.getByText('Hapus semua riwayat di laptop ini?').waitFor();
     await role(page, 'button', 'Batal').click();
     assert.equal(await rows.count(), 2);
     await role(page, 'button', 'Hapus riwayat').click();
@@ -234,7 +234,7 @@ test('clear history asks first', T, async () => {
 });
 
 test('changed code banner', T, async () => {
-  const banner = 'Kode di HP ini berubah. Kirim kode baru ke Claude Code supaya notifikasi tetap sampai.';
+  const banner = 'Kode di laptop ini berubah. Kirim kode baru ke Claude Code supaya notifikasi tetap sampai.';
   await withApp({ fake: subscribed }, async ({ page }) => {
     await seed(page, [{ kind: 'done', project: 'A', at: Date.now() }]);
     await page.locator('#history li.event').first().waitFor();
@@ -360,5 +360,23 @@ test('times and day headings follow the 60 second tick', T, async () => {
     await page.clock.runFor(90 * 1000);
     await waitText(page, '#status-card .when', /^\d+ menit lalu$/);
     await waitText(page, '#history .day > h3', /^Kemarin$/);
+  });
+});
+
+const ANDROID_UA =
+  'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
+
+test('the wording follows the device: laptop here, HP on a phone', T, async () => {
+  await withApp({ fake: unsubscribed }, async ({ page }) => {
+    await page
+      .getByText('Laptop Anda akan menampilkan notifikasi saat Claude selesai bekerja, menunggu izin, atau butuh jawaban Anda.')
+      .waitFor();
+    await enable(page);
+    await page.getByText('Claude akan menjalankan perintah di dalamnya dan mengirim notifikasi tes ke laptop ini.').waitFor();
+  });
+  await withApp({ fake: unsubscribed, userAgent: ANDROID_UA }, async ({ page }) => {
+    await page.getByText('HP Anda akan berbunyi saat Claude selesai bekerja, menunggu izin, atau butuh jawaban Anda.').waitFor();
+    await enable(page);
+    await page.getByText('Claude akan menjalankan perintah di dalamnya dan mengirim notifikasi tes ke HP ini.').waitFor();
   });
 });
