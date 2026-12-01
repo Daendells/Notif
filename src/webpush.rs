@@ -291,7 +291,7 @@ mod tests {
         let h = k
             .auth_header(
                 "https://fcm.googleapis.com/fcm/send/abc",
-                "https://daendells.github.io/kabar/",
+                "https://daendells.github.io/Notif/",
                 1_000_000,
             )
             .unwrap();
@@ -308,7 +308,7 @@ mod tests {
             serde_json::from_slice(&b64url_decode(parts[1]).unwrap()).unwrap();
         assert_eq!(claims["aud"], "https://fcm.googleapis.com");
         assert_eq!(claims["exp"], 1_043_200);
-        assert_eq!(claims["sub"], "https://daendells.github.io/kabar/");
+        assert_eq!(claims["sub"], "https://daendells.github.io/Notif/");
 
         let sig_bytes = b64url_decode(parts[2]).unwrap();
         assert_eq!(sig_bytes.len(), 64);

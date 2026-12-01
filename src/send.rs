@@ -5,7 +5,7 @@ use crate::webpush::{self, VapidKey};
 use std::sync::Arc;
 use std::time::Duration;
 
-pub const SUB: &str = "https://daendells.github.io/kabar/";
+pub const SUB: &str = "https://daendells.github.io/Notif/";
 pub const TTL_SECS: u32 = 43200;
 
 #[derive(Debug, PartialEq, Eq)]

@@ -2,7 +2,7 @@
 
 Kabar membunyikan HP Android Anda saat Claude Code berhenti: selesai bekerja, menunggu izin, atau menunggu jawaban. Notifikasinya berisi keadaan dan nama proyek, misalnya "Claude selesai" dan "Portfolio". Notifikasi dikirim langsung dari laptop tanpa server sendiri. Pesan diantar oleh layanan push Google, yang tidak bisa membaca isinya. Laptop juga berbunyi pada saat yang sama, jadi Anda tetap tahu walaupun sedang main game.
 
-Kode ada di https://github.com/Daendells/kabar dan halaman HP-nya di https://daendells.github.io/kabar/. Bahasa Indonesia ada di bawah ini, [English version below](#english).
+Kode ada di https://github.com/Daendells/Notif dan halaman HP-nya di https://daendells.github.io/Notif/. Bahasa Indonesia ada di bawah ini, [English version below](#english).
 
 ## Cara kerja
 
@@ -48,7 +48,7 @@ Yang dibutuhkan: Windows, Rust, Chrome di HP Android, dan akun GitHub.
    ```
    git add docs/config.js
    git commit -m "feat: set the VAPID public key"
-   git remote add origin https://github.com/<akun-github>/kabar.git
+   git remote add origin https://github.com/<akun-github>/<nama-repo>.git
    git push -u origin main
    ```
 
