@@ -188,7 +188,14 @@ fn try_append_log(home: &Path, line: &str) -> std::io::Result<()> {
         .create(true)
         .append(true)
         .open(path)?;
-    writeln!(file, "{secs} {line}")
+    // One write for the whole line, so hooks running at the same time cannot interleave.
+    file.write_all(
+        format!(
+            "{secs} {line}
+"
+        )
+        .as_bytes(),
+    )
 }
 
 #[cfg(test)]

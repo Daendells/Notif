@@ -88,6 +88,9 @@ pub fn decide(input: &str, now_ms: u64) -> Decision {
     };
     let event = clean(text(&v, "hook_event_name").unwrap_or("unknown"));
     let wait = |reason: &str| (Kind::Wait, Some(reason.to_string()));
+    // Stops from a subagent or teammate carry agent_id. The main session's own Stop is the one
+    // that matters. agent_type is not used: a main session started with --agent has it too.
+    let from_agent = text(&v, "agent_id").is_some_and(|id| !id.is_empty());
 
     let (summary, outcome) = match event.as_str() {
         "Stop" => {
@@ -116,14 +119,21 @@ pub fn decide(input: &str, now_ms: u64) -> Decision {
             };
             (
                 format!("Stop bg={bg}"),
-                (!working).then_some((Kind::Done, None)),
+                (!working && !from_agent).then_some((Kind::Done, None)),
             )
         }
         "StopFailure" => {
             let error = text(&v, "error").unwrap_or("unknown");
+            let code =
+                error.len() <= 40 && error.bytes().all(|b| b.is_ascii_lowercase() || b == b'_');
+            let reason = if code && !error.is_empty() {
+                error
+            } else {
+                "unknown"
+            };
             (
                 format!("StopFailure {}", clean(error)),
-                Some((Kind::Error, Some(error.to_string()))),
+                (!from_agent).then(|| (Kind::Error, Some(reason.to_string()))),
             )
         }
         "Notification" => {
@@ -143,6 +153,12 @@ pub fn decide(input: &str, now_ms: u64) -> Decision {
             (format!("PreToolUse {}", clean(tool)), outcome)
         }
         _ => (event, None),
+    };
+
+    let summary = if from_agent {
+        format!("{summary} agent")
+    } else {
+        summary
     };
 
     Decision {
@@ -248,6 +264,63 @@ mod tests {
     fn stop_failure_without_error_is_unknown() {
         let p = sent(r#"{"hook_event_name":"StopFailure","cwd":"/x"}"#);
         assert_eq!(p.reason.as_deref(), Some("unknown"));
+    }
+
+    #[test]
+    fn stop_from_subagent_is_skipped() {
+        let d =
+            run(r#"{"hook_event_name":"Stop","cwd":"/a","agent_id":"a1","agent_type":"Explore"}"#);
+        assert!(d.payload.is_none());
+        assert_eq!(d.summary, "Stop bg=- agent");
+    }
+
+    #[test]
+    fn stop_failure_from_subagent_is_skipped() {
+        let d = run(
+            r#"{"hook_event_name":"StopFailure","error":"rate_limit","cwd":"/a","agent_id":"a1"}"#,
+        );
+        assert!(d.payload.is_none());
+        assert_eq!(d.summary, "StopFailure rate_limit agent");
+    }
+
+    #[test]
+    fn stop_failure_with_only_agent_type_is_sent() {
+        let p = sent(
+            r#"{"hook_event_name":"StopFailure","error":"rate_limit","cwd":"/a","agent_type":"main"}"#,
+        );
+        assert_eq!(p.kind, Kind::Error);
+        let d = run(r#"{"hook_event_name":"Stop","cwd":"/a","agent_type":"main","agent_id":""}"#);
+        assert!(d.payload.is_some());
+        assert_eq!(d.summary, "Stop bg=-");
+    }
+
+    #[test]
+    fn notification_permission_from_subagent_is_sent() {
+        let d = run(
+            r#"{"hook_event_name":"Notification","notification_type":"permission_prompt","cwd":"/x","agent_id":"a1"}"#,
+        );
+        assert_eq!(d.payload.unwrap().reason.as_deref(), Some("permission"));
+        assert_eq!(d.summary, "Notification permission_prompt agent");
+        let d = run(
+            r#"{"hook_event_name":"PreToolUse","tool_name":"AskUserQuestion","cwd":"/x","agent_id":"a1"}"#,
+        );
+        assert!(d.payload.is_some());
+        assert!(d.summary.ends_with(" agent"));
+    }
+
+    #[test]
+    fn stop_failure_reason_is_a_short_code_or_unknown() {
+        for error in ["", "Rate Limit", "a-b", &"x".repeat(41), "💥"] {
+            let input = serde_json::json!({"hook_event_name":"StopFailure","error":error});
+            let p = sent(&input.to_string());
+            assert_eq!(p.reason.as_deref(), Some("unknown"), "{error:?}");
+        }
+        let long = "x".repeat(40);
+        let input = serde_json::json!({"hook_event_name":"StopFailure","error":long});
+        assert_eq!(
+            sent(&input.to_string()).reason.as_deref(),
+            Some(long.as_str())
+        );
     }
 
     #[test]
