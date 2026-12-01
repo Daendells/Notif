@@ -8,7 +8,7 @@ const KEY = 'BFakeKeyForTestsOnly';
 // Starts a server and a browser, runs fn, and always cleans both up.
 async function withPage(fn) {
   const server = await serve({ vapidKey: KEY });
-  const app = await launch();
+  const app = await launch({ fakeSubscription: { subscribed: true } });
   await app.page.goto(server.url);
   try {
     await fn({ ...app, server });

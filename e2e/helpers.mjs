@@ -2,9 +2,34 @@ import { chromium } from 'playwright-core';
 
 const CHROME = process.env.CHROME_PATH ?? 'C:/Program Files/Google/Chrome/Application/chrome.exe';
 
+// Replaces the page's push subscription calls with a fake, since tests have no push service.
+// `subscribed` starts the page with a subscription, otherwise subscribe() creates one,
+// and it stays across reloads of the tab like a real subscription.
+function stubPush({ subscribed }) {
+  if (typeof PushManager === 'undefined') return;
+  const make = () => ({
+    endpoint: 'https://fcm.googleapis.com/fcm/send/test',
+    unsubscribe: async () => true,
+    toJSON() {
+      return {
+        endpoint: this.endpoint,
+        expirationTime: null,
+        keys: { p256dh: 'B' + 'A'.repeat(86), auth: 'A'.repeat(22) },
+      };
+    },
+  });
+  let sub = subscribed || sessionStorage.getItem('fake.subscribed') ? make() : null;
+  PushManager.prototype.getSubscription = async () => sub;
+  PushManager.prototype.subscribe = async () => {
+    sessionStorage.setItem('fake.subscribed', '1');
+    return (sub = make());
+  };
+}
+
 // Starts Chrome with notifications allowed for its origin.
 // Set HEADED=1 to run with a window parked off-screen instead of headless.
-export async function launch({ headless = !process.env.HEADED } = {}) {
+// Pass `fakeSubscription: { subscribed }` to stub the push subscription.
+export async function launch({ headless = !process.env.HEADED, fakeSubscription } = {}) {
   const browser = await chromium.launch({
     executablePath: CHROME,
     headless,
@@ -12,6 +37,7 @@ export async function launch({ headless = !process.env.HEADED } = {}) {
     args: ['--disable-features=NativeNotifications', ...(headless ? [] : ['--window-position=-2400,0'])],
   });
   const context = await browser.newContext({ permissions: ['notifications'] });
+  if (fakeSubscription) await context.addInitScript(stubPush, fakeSubscription);
   const page = await context.newPage();
   return { browser, context, page, close: () => browser.close() };
 }

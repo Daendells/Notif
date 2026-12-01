@@ -32,7 +32,54 @@
   const detail = (e) =>
     e.kind === 'error' ? `${projectName(e.project)} · ${reasonText(e.reason)}` : projectName(e.project);
 
+  // Strings of the status page (app.js).
+  const page = {
+    unsupported: 'Browser ini belum bisa menerima notifikasi Kabar. Buka halaman ini di Chrome.',
+    unconfigured: 'Kabar belum disiapkan di laptop.',
+    inactiveTitle: 'Tahu saat Claude selesai',
+    inactiveText: 'HP Anda akan berbunyi saat Claude selesai bekerja, menunggu izin, atau butuh jawaban Anda.',
+    enable: 'Aktifkan notifikasi',
+    enabling: 'Mengaktifkan…',
+    enableNote: 'Chrome akan meminta izin. Pilih Izinkan.',
+    enableFailed: 'Notifikasi belum bisa diaktifkan. Periksa koneksi internet, lalu coba lagi.',
+    retry: 'Coba lagi',
+    blockedTitle: 'Notifikasi diblokir',
+    blockedText:
+      'Chrome sedang memblokir notifikasi dari Kabar. Izinkan notifikasi lewat pengaturan situs di Chrome, lalu buka Kabar lagi.',
+    pairTitle: 'Satu langkah lagi',
+    steps: [
+      'Salin kode pasangan di bawah.',
+      'Kirim kode itu ke Claude Code lewat aplikasi Claude.',
+      'Claude akan menjalankan perintah di dalamnya dan mengirim notifikasi tes ke HP ini.',
+    ],
+    codeLabel: 'Kode pasangan',
+    pairIntro: 'Pasang kode Kabar ini dengan menjalankan perintah berikut di laptop:',
+    copy: 'Salin kode',
+    copied: 'Kode sudah disalin.',
+    copyFailed: 'Tekan lama kode di atas untuk menyalin.',
+    waiting: 'Menunggu notifikasi tes dari laptop',
+    history: 'Riwayat',
+    today: 'Hari ini',
+    yesterday: 'Kemarin',
+    justNow: 'baru saja',
+    minutesAgo: (n) => `${n} menit lalu`,
+    hoursAgo: (n) => `${n} jam lalu`,
+    yesterdayAt: (clock) => `kemarin, ${clock}`,
+    dateAt: (date, clock) => `${date}, ${clock}`,
+    showCode: 'Tampilkan kode pasangan',
+    panelNote: 'Kirim kode ini ke Claude Code kalau notifikasi berhenti datang.',
+    clear: 'Hapus riwayat',
+    clearAsk: 'Hapus semua riwayat di HP ini?',
+    confirmClear: 'Hapus',
+    cancel: 'Batal',
+    install: 'Pasang di layar utama',
+    changedCode: 'Kode di HP ini berubah. Kirim kode baru ke Claude Code supaya notifikasi tetap sampai.',
+    showNewCode: 'Tampilkan kode',
+  };
+
   self.KabarCopy = {
+    page,
+    kindKey: key,
     projectName,
     reasonText,
     detail,
