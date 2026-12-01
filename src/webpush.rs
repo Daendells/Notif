@@ -40,6 +40,9 @@ impl VapidKey {
 
     pub fn from_private_b64(s: &str) -> Result<Self, String> {
         let bytes = b64url_decode(s)?;
+        if bytes.len() != 32 {
+            return Err("kunci privat harus 32 byte".to_string());
+        }
         SigningKey::from_slice(&bytes)
             .map(Self)
             .map_err(|_| "kunci privat tidak valid".to_string())
@@ -275,6 +278,13 @@ mod tests {
         let k = VapidKey::generate();
         let k2 = VapidKey::from_private_b64(&k.private_b64()).unwrap();
         assert_eq!(k2.public_b64(), k.public_b64());
+    }
+
+    #[test]
+    fn private_key_rejects_wrong_length() {
+        assert!(VapidKey::from_private_b64(&b64url_encode(&[7u8; 31])).is_err());
+        assert!(VapidKey::from_private_b64(&b64url_encode(&[7u8; 33])).is_err());
+        assert!(VapidKey::from_private_b64(&b64url_encode(&[7u8; 32])).is_ok());
     }
 
     #[test]
