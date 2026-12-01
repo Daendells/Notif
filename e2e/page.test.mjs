@@ -14,11 +14,12 @@ const PAIR_START = "Pasang kode Kabar ini dengan menjalankan perintah berikut di
 const ENDPOINT = 'https://fcm.googleapis.com/fcm/send/test';
 
 // Starts a server and a browser with the given options, runs fn, and always cleans both up.
-async function withApp({ vapidKey = KEY, fake, init, colorScheme } = {}, fn) {
-  const server = await serve({ vapidKey });
+async function withApp({ vapidKey = KEY, missing, fake, init, colorScheme, clock } = {}, fn) {
+  const server = await serve({ vapidKey, missing });
   const app = await launch({ fakeSubscription: fake });
   if (init) await app.context.addInitScript(init);
   if (colorScheme) await app.page.emulateMedia({ colorScheme });
+  if (clock) await app.page.clock.install({ time: clock });
   await app.page.goto(server.url);
   try {
     await fn({ ...app, server });
@@ -278,4 +279,73 @@ test('accessibility and screenshots, light and dark', { timeout: 120000 }, async
       await check('main-panel');
     });
   }
+});
+
+const denied = () => Object.defineProperty(Notification, 'permission', { get: () => 'denied' });
+// The worker cannot install when a shell file is missing, so `serviceWorker.ready` never settles.
+const BROKEN_DEPLOY = ['icons/badge-96.png'];
+
+test('onboarding shows and subscribing ends in a message when the worker cannot install', { timeout: 40000 }, async () => {
+  await withApp({ fake: unsubscribed, missing: BROKEN_DEPLOY }, async ({ page }) => {
+    await role(page, 'heading', 'Tahu saat Claude selesai').waitFor({ timeout: 3000 });
+    await role(page, 'button', 'Aktifkan notifikasi').click();
+    await page
+      .getByText('Notifikasi belum bisa diaktifkan. Periksa koneksi internet, lalu coba lagi.')
+      .waitFor({ timeout: 15000 });
+    await role(page, 'button', 'Coba lagi').waitFor();
+  });
+});
+
+test('unconfigured and blocked do not wait for the worker', T, async () => {
+  await withApp({ vapidKey: 'REPLACE_ME', missing: BROKEN_DEPLOY }, async ({ page }) => {
+    await page.getByText('Kabar belum disiapkan di laptop.').waitFor({ timeout: 3000 });
+  });
+  await withApp({ fake: unsubscribed, init: denied, missing: BROKEN_DEPLOY }, async ({ page }) => {
+    await role(page, 'heading', 'Notifikasi diblokir').waitFor({ timeout: 3000 });
+  });
+});
+
+const waitText = (page, selector, pattern) =>
+  page.waitForFunction(
+    ([selector, source]) => new RegExp(source).test(document.querySelector(selector)?.textContent ?? ''),
+    [selector, pattern.source],
+    { timeout: 3000 },
+  );
+const setHidden = (page, hidden) =>
+  page.evaluate((hidden) => {
+    Object.defineProperty(document, 'hidden', { value: hidden, configurable: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+  }, hidden);
+const addEvent = (page, at) =>
+  page.evaluate(async (at) => {
+    await navigator.serviceWorker.ready;
+    await KabarDB.add({ kind: 'done', project: 'Portfolio', at });
+    document.dispatchEvent(new Event('visibilitychange'));
+  }, at);
+
+test('times and day headings are right the moment the page becomes visible', T, async () => {
+  const clock = new Date(2026, 11, 1, 23, 58, 0);
+  await withApp({ fake: subscribed, clock }, async ({ page }) => {
+    await addEvent(page, new Date(2026, 11, 1, 23, 55, 30).getTime());
+    await waitText(page, '#status-card .when', /^2 menit lalu$/);
+    await waitText(page, '#history .day > h3', /^Hari ini$/);
+    await setHidden(page, true);
+    await page.clock.fastForward(10 * 60 * 1000);
+    assert.equal(await page.locator('#status-card .when').textContent(), '2 menit lalu', 'hidden pages do not tick');
+    await setHidden(page, false);
+    await waitText(page, '#status-card .when', /^12 menit lalu$/);
+    await waitText(page, '#history .day > h3', /^Kemarin$/);
+  });
+});
+
+test('times and day headings follow the 60 second tick', T, async () => {
+  const clock = new Date(2026, 11, 1, 23, 59, 0);
+  await withApp({ fake: subscribed, clock }, async ({ page }) => {
+    await addEvent(page, new Date(2026, 11, 1, 23, 58, 30).getTime());
+    await waitText(page, '#status-card .when', /^baru saja$/);
+    await waitText(page, '#history .day > h3', /^Hari ini$/);
+    await page.clock.runFor(90 * 1000);
+    await waitText(page, '#status-card .when', /^\d+ menit lalu$/);
+    await waitText(page, '#history .day > h3', /^Kemarin$/);
+  });
 });

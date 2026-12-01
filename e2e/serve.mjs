@@ -14,11 +14,13 @@ const TYPES = {
   '.svg': 'image/svg+xml',
 };
 
-export async function serve({ port = 0, vapidKey } = {}) {
+// `missing` lists paths (relative to /kabar/) that answer 404, to mimic a stale or partial deploy.
+export async function serve({ port = 0, vapidKey, missing = [] } = {}) {
   const server = http.createServer(async (req, res) => {
     const path = decodeURIComponent(new URL(req.url, 'http://x').pathname);
     if (req.method !== 'GET' || !path.startsWith('/kabar/')) return notFound(res);
     const rel = path.slice('/kabar/'.length) || 'index.html';
+    if (missing.includes(rel)) return notFound(res);
     const file = resolve(join(ROOT, rel));
     if (!file.startsWith(ROOT + sep)) return notFound(res);
     try {

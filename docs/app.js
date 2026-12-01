@@ -57,11 +57,14 @@
     },
   };
 
-  let swReady;
-  const ready = () =>
-    (swReady ??= navigator.serviceWorker
-      .register('sw.js', { scope: './' })
-      .then(() => navigator.serviceWorker.ready));
+  // Only subscribing needs an active worker. If the worker cannot install (for example a stale
+  // deploy is missing a shell file), `ready` never settles, so the wait is bounded.
+  const READY_MS = 5000;
+  const activeWorker = () =>
+    Promise.race([
+      navigator.serviceWorker.register('sw.js', { scope: './' }).then(() => navigator.serviceWorker.ready),
+      new Promise((_, reject) => setTimeout(() => reject(new Error('service worker not ready')), READY_MS)),
+    ]);
 
   let data = null;
   let lastKey = null;
@@ -74,19 +77,23 @@
   let focusId = null;
   let installEvent = null;
 
-  async function load() {
-    const d = {
-      supported: !!navigator.serviceWorker && 'PushManager' in window && 'Notification' in window,
+  // What the browser knows right away, without any await.
+  function snapshot() {
+    const supported = !!navigator.serviceWorker && 'PushManager' in window && 'Notification' in window;
+    return {
+      supported,
       configured: KABAR_CONFIG.vapidPublicKey !== 'REPLACE_ME',
-      permission: 'default',
+      permission: supported ? Notification.permission : 'default',
       sub: null,
       events: [],
     };
-    if (!d.supported) return d;
+  }
+
+  // The subscription and history do not need an active worker: getRegistration() answers at once.
+  async function addStored(d) {
     try {
-      const reg = await ready();
-      d.permission = Notification.permission;
-      d.sub = await reg.pushManager.getSubscription();
+      const reg = await navigator.serviceWorker.getRegistration();
+      d.sub = (await reg?.pushManager.getSubscription()) ?? null;
     } catch {
       d.supported = false;
       return d;
@@ -96,7 +103,9 @@
   }
 
   async function refresh() {
-    const d = await load();
+    let d = snapshot();
+    // Unsupported, unconfigured and blocked are drawn at once, with no await before the draw.
+    if (d.supported && d.configured && d.permission !== 'denied') d = await addStored(d);
     const code = d.sub && JSON.stringify(d.sub.toJSON());
     const key = JSON.stringify([d.supported, d.configured, d.permission, code, d.events.map((e) => e.id)]);
     if (key === lastKey) return;
@@ -280,7 +289,7 @@
       const label = dayLabel(e.at);
       if (label !== heading) {
         heading = label;
-        section = h('section', { class: 'day' }, h('h3', null, label), h('ol'));
+        section = h('section', { class: 'day' }, h('h3', { 'data-at': e.at }, label), h('ol'));
         root.append(section);
       }
       const [iconName, tone] = LOOK[KabarCopy.kindKey(e)];
@@ -339,7 +348,7 @@
     focusId = 'enable';
     draw();
     try {
-      if ((await Notification.requestPermission()) === 'granted') await subscribe(await ready());
+      if ((await Notification.requestPermission()) === 'granted') await subscribe(await activeWorker());
     } catch {
       failed = true;
     }
@@ -370,17 +379,26 @@
     installEvent = e;
     draw();
   });
+  // Relative times and day headings change with the clock, not with the data.
+  function updateTimes() {
+    const now = Date.now();
+    document.querySelectorAll('time[data-at]').forEach((t) => (t.textContent = relativeTime(+t.dataset.at, now)));
+    document.querySelectorAll('.day > h3[data-at]').forEach((el) => (el.textContent = dayLabel(+el.dataset.at, now)));
+  }
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden) refresh();
+    if (document.hidden) return;
+    updateTimes();
+    refresh();
   });
   setInterval(() => {
-    if (document.hidden) return;
-    document.querySelectorAll('time[data-at]').forEach((t) => (t.textContent = relativeTime(+t.dataset.at)));
+    if (!document.hidden) updateTimes();
   }, 60000);
   navigator.serviceWorker?.addEventListener('message', (e) => {
     if (e.data?.type === 'kabar:event') refresh();
   });
 
   self.KabarApp = { computeState, relativeTime, pairingText };
+  // Registering early lets the worker install while the page is already showing.
+  navigator.serviceWorker?.register('sw.js', { scope: './' }).catch(() => {});
   refresh();
 })();
