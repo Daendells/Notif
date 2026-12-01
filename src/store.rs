@@ -1,6 +1,4 @@
 //! Local files under the Kabar data dir: VAPID key, phone subscription, capped log.
-// Task 3 wires this module into the CLI; until then nothing calls it.
-#![allow(dead_code)]
 
 use crate::webpush::{VapidKey, b64url_decode, b64url_encode};
 use serde_json::{Value, json};

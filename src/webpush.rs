@@ -1,6 +1,4 @@
 //! Web Push encryption (RFC 8291, aes128gcm) and VAPID signing (RFC 8292).
-// Task 3 wires this module into the CLI; until then nothing calls it.
-#![allow(dead_code)]
 
 use aes_gcm::aead::{Aead, KeyInit};
 use aes_gcm::{Aes128Gcm, Nonce};

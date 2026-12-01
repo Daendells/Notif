@@ -1,6 +1,4 @@
 //! Maps a Claude Code hook event (JSON on stdin) to a notification decision.
-// Task 3 wires this module into the CLI; until then nothing calls it.
-#![allow(dead_code)]
 
 use serde_json::{Value, json};
 
