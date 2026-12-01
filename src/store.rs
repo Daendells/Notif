@@ -1,0 +1,384 @@
+//! Local files under the Kabar data dir: VAPID key, phone subscription, capped log.
+// Task 3 wires this module into the CLI; until then nothing calls it.
+#![allow(dead_code)]
+
+use crate::webpush::{VapidKey, b64url_decode, b64url_encode};
+use serde_json::{Value, json};
+use std::ffi::OsString;
+use std::fs;
+use std::io::{ErrorKind, Write};
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+pub const LOG_CAP: u64 = 65536;
+
+const KEY_FILE: &str = "vapid.key";
+const SUB_FILE: &str = "subscription.json";
+const LOG_FILE: &str = "kabar.log";
+
+const ERR_NO_JSON: &str = "Kode tidak berisi JSON langganan dari HP.";
+const ERR_BROKEN: &str = "Kode rusak. Salin ulang kode dari halaman Kabar di HP.";
+const ERR_HOST: &str =
+    "Alamat push di kode tidak dikenal. Salin ulang kode dari halaman Kabar di HP.";
+const ERR_P256DH: &str = "Kunci p256dh di kode tidak sah.";
+const ERR_AUTH: &str = "Kunci auth di kode tidak sah.";
+
+pub fn home_dir() -> PathBuf {
+    resolve_home(
+        std::env::var_os("KABAR_HOME"),
+        std::env::var_os("USERPROFILE"),
+        std::env::var_os("HOME"),
+    )
+}
+
+pub fn resolve_home(
+    kabar_home: Option<OsString>,
+    userprofile: Option<OsString>,
+    home: Option<OsString>,
+) -> PathBuf {
+    let present = |v: Option<OsString>| v.filter(|s| !s.is_empty());
+    if let Some(dir) = present(kabar_home) {
+        PathBuf::from(dir)
+    } else if let Some(dir) = present(userprofile).or_else(|| present(home)) {
+        PathBuf::from(dir).join(".kabar")
+    } else {
+        PathBuf::from("./.kabar")
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Subscription {
+    pub endpoint: String,
+    pub p256dh: Vec<u8>,
+    pub auth: Vec<u8>,
+}
+
+fn host_allowed(endpoint: &str) -> bool {
+    let Some(rest) = endpoint.strip_prefix("https://") else {
+        return false;
+    };
+    let host = rest
+        .split(['/', ':', '?'])
+        .next()
+        .unwrap_or("")
+        .to_lowercase();
+    matches!(
+        host.as_str(),
+        "fcm.googleapis.com" | "android.googleapis.com" | "updates.push.services.mozilla.com"
+    ) || host.ends_with(".notify.windows.com")
+        || host.ends_with(".push.apple.com")
+}
+
+impl Subscription {
+    pub fn parse(text: &str) -> Result<Subscription, String> {
+        let (start, end) = text
+            .find('{')
+            .zip(text.rfind('}'))
+            .filter(|(s, e)| s < e)
+            .ok_or(ERR_NO_JSON)?;
+        let v: Value = serde_json::from_str(&text[start..=end]).map_err(|_| ERR_BROKEN)?;
+        let field = |ptr: &str| v.pointer(ptr).and_then(Value::as_str).ok_or(ERR_BROKEN);
+        let endpoint = field("/endpoint")?;
+        let p256dh = field("/keys/p256dh")?;
+        let auth = field("/keys/auth")?;
+
+        if !host_allowed(endpoint) {
+            return Err(ERR_HOST.to_string());
+        }
+        let p256dh = b64url_decode(p256dh)
+            .ok()
+            .filter(|k| k.len() == 65 && p256::PublicKey::from_sec1_bytes(k).is_ok())
+            .ok_or(ERR_P256DH)?;
+        let auth = b64url_decode(auth)
+            .ok()
+            .filter(|k| k.len() == 16)
+            .ok_or(ERR_AUTH)?;
+        Ok(Subscription {
+            endpoint: endpoint.to_string(),
+            p256dh,
+            auth,
+        })
+    }
+
+    pub fn to_json(&self) -> String {
+        json!({
+            "endpoint": self.endpoint,
+            "keys": {
+                "p256dh": b64url_encode(&self.p256dh),
+                "auth": b64url_encode(&self.auth),
+            },
+        })
+        .to_string()
+    }
+}
+
+/// Reads a file, mapping "does not exist" to `None`.
+fn read_optional(path: &Path) -> Result<Option<String>, String> {
+    match fs::read_to_string(path) {
+        Ok(s) => Ok(Some(s)),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("tidak bisa membaca {}: {e}", path.display())),
+    }
+}
+
+fn write_file(home: &Path, name: &str, content: &str) -> Result<(), String> {
+    fs::create_dir_all(home)
+        .and_then(|_| fs::write(home.join(name), content))
+        .map_err(|e| format!("tidak bisa menulis {name}: {e}"))
+}
+
+pub fn init_key(home: &Path) -> Result<VapidKey, String> {
+    if let Some(key) = load_key(home)? {
+        return Ok(key);
+    }
+    let key = VapidKey::generate();
+    write_file(home, KEY_FILE, &key.private_b64())?;
+    Ok(key)
+}
+
+pub fn load_key(home: &Path) -> Result<Option<VapidKey>, String> {
+    read_optional(&home.join(KEY_FILE))?
+        .map(|s| VapidKey::from_private_b64(&s).map_err(|e| format!("{KEY_FILE}: {e}")))
+        .transpose()
+}
+
+pub fn save_subscription(home: &Path, sub: &Subscription) -> Result<(), String> {
+    write_file(home, SUB_FILE, &sub.to_json())
+}
+
+/// Decodes the stored file. The host list was checked when the phone was paired.
+pub fn load_subscription(home: &Path) -> Result<Option<Subscription>, String> {
+    let Some(text) = read_optional(&home.join(SUB_FILE))? else {
+        return Ok(None);
+    };
+    let v: Value = serde_json::from_str(&text).map_err(|_| format!("{SUB_FILE} rusak"))?;
+    let field = |ptr: &str| v.pointer(ptr).and_then(Value::as_str);
+    let decode = |ptr: &str| {
+        field(ptr)
+            .and_then(|s| b64url_decode(s).ok())
+            .ok_or_else(|| format!("{SUB_FILE} rusak"))
+    };
+    Ok(Some(Subscription {
+        endpoint: field("/endpoint")
+            .ok_or_else(|| format!("{SUB_FILE} rusak"))?
+            .to_string(),
+        p256dh: decode("/keys/p256dh")?,
+        auth: decode("/keys/auth")?,
+    }))
+}
+
+/// Best effort: a log problem must never break a hook.
+pub fn append_log(home: &Path, line: &str) {
+    let _ = try_append_log(home, line);
+}
+
+fn try_append_log(home: &Path, line: &str) -> std::io::Result<()> {
+    fs::create_dir_all(home)?;
+    let path = home.join(LOG_FILE);
+    if fs::metadata(&path).is_ok_and(|m| m.len() > LOG_CAP) {
+        fs::File::create(&path)?;
+    }
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let mut file = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)?;
+    writeln!(file, "{secs} {line}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::webpush::{b64url_decode, b64url_encode};
+    use std::fs;
+
+    const P256DH: &str =
+        "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4";
+    const AUTH: &str = "BTBZMqHH6r4Tts7J_aSIgg";
+    const FCM: &str = "https://fcm.googleapis.com/fcm/send/abc";
+
+    fn code(endpoint: &str) -> String {
+        format!(r#"{{"endpoint":"{endpoint}","keys":{{"p256dh":"{P256DH}","auth":"{AUTH}"}}}}"#)
+    }
+
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(name: &str) -> TempDir {
+            let dir =
+                std::env::temp_dir().join(format!("kabar-test-{name}-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&dir);
+            TempDir(dir)
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn resolve_home_order() {
+        let s = |v: &str| Some(OsString::from(v));
+        assert_eq!(resolve_home(s("/k"), s("/u"), s("/h")), PathBuf::from("/k"));
+        assert_eq!(
+            resolve_home(None, s("/u"), s("/h")),
+            PathBuf::from("/u").join(".kabar")
+        );
+        assert_eq!(
+            resolve_home(None, None, s("/h")),
+            PathBuf::from("/h").join(".kabar")
+        );
+        assert_eq!(resolve_home(None, None, None), PathBuf::from("./.kabar"));
+        assert_eq!(
+            resolve_home(s(""), s("/u"), None),
+            PathBuf::from("/u").join(".kabar")
+        );
+    }
+
+    #[test]
+    fn parse_accepts_plain_json() {
+        let sub = Subscription::parse(&code(FCM)).unwrap();
+        assert_eq!(sub.endpoint, FCM);
+        assert_eq!(sub.p256dh, b64url_decode(P256DH).unwrap());
+        assert_eq!(sub.auth, b64url_decode(AUTH).unwrap());
+    }
+
+    #[test]
+    fn parse_accepts_json_inside_text() {
+        let text = format!(
+            "Pasang kode Kabar ini dengan menjalankan perintah berikut di laptop:\n~/.kabar/kabar.exe pair '{}'",
+            code(FCM)
+        );
+        assert_eq!(Subscription::parse(&text).unwrap().endpoint, FCM);
+    }
+
+    #[test]
+    fn parse_accepts_wns_host() {
+        let url = "https://wns2-par02p.notify.windows.com/w/?token=abc";
+        assert_eq!(Subscription::parse(&code(url)).unwrap().endpoint, url);
+        for url in [
+            "https://android.googleapis.com/gcm/send/x",
+            "https://updates.push.services.mozilla.com/wpush/v2/x",
+            "https://web.push.apple.com/x",
+            "https://FCM.GoogleAPIs.com:443/x",
+        ] {
+            assert!(Subscription::parse(&code(url)).is_ok(), "{url}");
+        }
+    }
+
+    #[test]
+    fn parse_rejects_unknown_and_lookalike_hosts() {
+        for url in [
+            "https://evil.example.com/x",
+            "https://fcm.googleapis.com.evil.com/x",
+            "https://evilnotify.windows.com/x",
+            "http://fcm.googleapis.com/x",
+            "https://fcm.googleapis.com@evil.com/x",
+        ] {
+            assert_eq!(
+                Subscription::parse(&code(url)).unwrap_err(),
+                "Alamat push di kode tidak dikenal. Salin ulang kode dari halaman Kabar di HP.",
+                "{url}"
+            );
+        }
+    }
+
+    #[test]
+    fn parse_rejects_bad_keys() {
+        let with = |p256dh: &str, auth: &str| {
+            format!(r#"{{"endpoint":"{FCM}","keys":{{"p256dh":"{p256dh}","auth":"{auth}"}}}}"#)
+        };
+        let short = b64url_encode(&b64url_decode(P256DH).unwrap()[..64]);
+        let mut zeros = vec![0u8; 65];
+        zeros[0] = 4;
+        let zeros = b64url_encode(&zeros);
+        for p in [short.as_str(), zeros.as_str()] {
+            assert_eq!(
+                Subscription::parse(&with(p, AUTH)).unwrap_err(),
+                "Kunci p256dh di kode tidak sah."
+            );
+        }
+        let auth15 = b64url_encode(&b64url_decode(AUTH).unwrap()[..15]);
+        assert_eq!(
+            Subscription::parse(&with(P256DH, &auth15)).unwrap_err(),
+            "Kunci auth di kode tidak sah."
+        );
+    }
+
+    #[test]
+    fn parse_rejects_broken_json() {
+        let broken = "Kode rusak. Salin ulang kode dari halaman Kabar di HP.";
+        assert_eq!(Subscription::parse("{not json}").unwrap_err(), broken);
+        assert_eq!(
+            Subscription::parse(r#"{"endpoint":"https://fcm.googleapis.com/x"}"#).unwrap_err(),
+            broken
+        );
+        assert_eq!(
+            Subscription::parse(r#"{"endpoint":5,"keys":{"p256dh":"a","auth":"b"}}"#).unwrap_err(),
+            broken
+        );
+    }
+
+    #[test]
+    fn parse_reports_missing_json() {
+        for text in ["", "halo", "} {"] {
+            assert_eq!(
+                Subscription::parse(text).unwrap_err(),
+                "Kode tidak berisi JSON langganan dari HP.",
+                "{text:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn subscription_json_roundtrip() {
+        let sub = Subscription::parse(&code(FCM)).unwrap();
+        assert_eq!(Subscription::parse(&sub.to_json()).unwrap(), sub);
+    }
+
+    #[test]
+    fn init_key_creates_then_reuses() {
+        let t = TempDir::new("init-key");
+        let home = t.0.join("nested");
+        assert!(load_key(&home).unwrap().is_none());
+        let a = init_key(&home).unwrap();
+        assert!(home.join("vapid.key").is_file());
+        let b = init_key(&home).unwrap();
+        assert_eq!(a.public_b64(), b.public_b64());
+        assert_eq!(
+            load_key(&home).unwrap().unwrap().public_b64(),
+            a.public_b64()
+        );
+    }
+
+    #[test]
+    fn subscription_save_load_and_missing() {
+        let t = TempDir::new("sub");
+        let home = t.0.join("nested");
+        assert!(load_subscription(&home).unwrap().is_none());
+        let sub = Subscription::parse(&code(FCM)).unwrap();
+        save_subscription(&home, &sub).unwrap();
+        assert_eq!(load_subscription(&home).unwrap(), Some(sub));
+        fs::write(home.join("subscription.json"), "rusak").unwrap();
+        assert!(load_subscription(&home).is_err());
+    }
+
+    #[test]
+    fn append_log_caps_size() {
+        let t = TempDir::new("log");
+        fs::create_dir_all(&t.0).unwrap();
+        let path = t.0.join("kabar.log");
+        fs::write(&path, vec![b'x'; 70_000]).unwrap();
+        append_log(&t.0, "Stop bg=- sent");
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.len() < 1000);
+        assert!(text.ends_with(" Stop bg=- sent\n"));
+        append_log(&t.0, "second");
+        let text = fs::read_to_string(&path).unwrap();
+        assert_eq!(text.lines().count(), 2);
+    }
+}
